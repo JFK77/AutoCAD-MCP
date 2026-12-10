@@ -38,6 +38,15 @@ How to turn a PDF specification into 3D geometry (primtech workflow):
 1. Read the PDF on the client side (the chat agent): extract the text and,
    for drawings/sketches, attach the page images. The MCP server does NOT
    parse PDFs or natural language - that is the client's job.
+   If more public information or a vendor CAD model is needed, use
+   search_vendor_sources. Each query requires user approval. Do not send
+   private drawing contents, PDFs or credentials in a search query.
+   If search is unavailable, ask the user for a public vendor URL; the
+   returned URL is unverified and is not fetched automatically.
+   When a measurement table contains variants, call select_product_variants
+   with all extracted names and let the user choose all or a subset.
+   For selected variants, provide explicit insertion points and local solid
+   component specifications to create_product_variant_blocks. Preview first.
 2. Derive a structured component list. For every part decide:
    - kind: "box", "cylinder" or "line"/"helper"
    - category: one of metal_parts, insulators, foundations,
@@ -51,6 +60,18 @@ How to turn a PDF specification into 3D geometry (primtech workflow):
 4. Only after the plan looks right, call again with dry_run=false.
    All geometry is created inside one undo group - a single UNDO in
    AutoCAD reverts the whole batch.
+
+Model the exterior only. The final product geometry must be AutoCAD 3D solids;
+helper lines are construction aids, not final product solids. If a vendor
+model is available, review its format, license, source and units before a
+separately approved download and import into a scratch drawing. Verify the
+imported product geometry consists of AcDb3dSolid entities, including inside
+block definitions; meshes, surfaces and 2D geometry are not proof of solids.
+Import/conversion is not automated
+by this server: if it cannot be verified, report that rather than claiming
+the result meets the requirement. Inspect all product entities using
+query_entities or get_entity and check each type; a solid-only filter does
+not prove that other product geometry is absent.
 
 Example spec: see examples/specs/substation_bay_example.json.
 Example input PDFs live in examples/pdf/.

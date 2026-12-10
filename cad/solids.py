@@ -65,12 +65,14 @@ def create_box(
     height: float,
     rotation_deg: float = 0.0,
     name: str | None = None,
+    space=None,
 ) -> dict:
     """Create a 3D box; ``position`` is the center of the bottom face."""
     from cad.standards import apply_standard_to_entity
 
     x, y, z = position
-    box = doc.ModelSpace.AddBox(
+    target = doc.ModelSpace if space is None else space
+    box = target.AddBox(
         to_variant_point(x, y, z + height / 2.0), length, width, height
     )
     if rotation_deg:
@@ -86,12 +88,14 @@ def create_cylinder(
     radius: float,
     height: float,
     name: str | None = None,
+    space=None,
 ) -> dict:
     """Create a 3D cylinder; ``position`` is the center of the bottom face."""
     from cad.standards import apply_standard_to_entity
 
     x, y, z = position
-    cylinder = doc.ModelSpace.AddCylinder(
+    target = doc.ModelSpace if space is None else space
+    cylinder = target.AddCylinder(
         to_variant_point(x, y, z + height / 2.0), radius, height
     )
     apply_standard_to_entity(doc, cylinder, category)

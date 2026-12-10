@@ -10,9 +10,11 @@ Run from the repository root:
 """
 from autocad_mcp.server import mcp
 
-from tools import primtech_3d
+from tools import primtech_3d, variant_tools, vendor_search
 
 primtech_3d.register(mcp)
+vendor_search.register(mcp)
+variant_tools.register(mcp)
 
 if __name__ == "__main__":
     import sys

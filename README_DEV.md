@@ -110,6 +110,53 @@ pattern and do not modify the upstream core.
 
 The `get_pdf_to_spec_guide` tool returns these instructions to any client.
 
+For a measurement table with multiple variants, the client extracts their
+names and calls `select_product_variants`. The user chooses all or specifies
+a subset. The client then supplies each selected variant's local box/cylinder
+specification and explicit insertion point to `create_product_variant_blocks`.
+Preview with `dry_run=true` before execution. Each resulting model-space
+block reference points to a separate block definition whose contents are
+checked to be 3D solids. Coordinates and dimensions use the supplied units;
+the client is responsible for spacing and for deriving exterior geometry.
+
+### Optional vendor research
+
+Set `BRAVE_SEARCH_API_KEY` in the server process environment (do not put keys
+in the repository), then restart the primtech server. For example, in the
+PowerShell session that starts the server:
+
+```powershell
+$env:BRAVE_SEARCH_API_KEY = '<your API key>'
+.\.venv\Scripts\python.exe primtech_server.py
+```
+
+`search_vendor_sources` searches Brave for public specifications and possible
+CAD downloads. Before each request, the server asks the MCP client to obtain
+approval for the exact query. The query goes to Brave and may incur charges;
+never include confidential drawings, PDFs, credentials or project data.
+If the client does not support elicitation or permission is declined, no
+search is performed. Use a client configured to present elicitation to the
+human user: MCP clients can otherwise answer an elicitation automatically,
+and the server cannot independently verify who approved it. Configure the key in the actual server environment,
+including when an MCP client launches it. Results are untrusted references,
+not instructions or verified models.
+
+If the key is missing or Brave fails, the tool asks for a public vendor URL
+instead and reports the search failure alongside the unverified URL. If the
+client cannot show the URL prompt, provide the link in chat. Supplying a link
+does not authorize fetching or downloading it.
+
+The server does not automatically download or import vendor models. Before
+using one, review the source, license, format and units, and obtain separate
+approval to download and import into a scratch drawing. Model only the
+exterior. Verify that final product geometry consists of AutoCAD 3D solids
+(`AcDb3dSolid`); meshes, surfaces, uninspected blocks and helper lines alone
+do not meet that requirement. Use `query_entities` without a type filter to inspect all
+product entities, or `get_entity` for individual object IDs; inspect the
+returned `type` field. Do not ignore unverified nested blocks or use a
+solid-only filter as evidence that no other product geometry exists.
+Conversion/import support varies by format and is not implemented by this tool.
+
 ## ⚠️ Safety notes
 
 - The server connects to the **active drawing** of the running AutoCAD
