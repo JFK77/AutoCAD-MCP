@@ -1,5 +1,43 @@
 {
-  "$comment": "Central layer, color and component mapping rules (single source of truth). Fully defined in Phase 2; loaded and validated by cad/standards.py.",
-  "version": "0.1.0",
-  "categories": {}
+  "$comment": "Central layer, color and component mapping rules (single source of truth). Loaded and validated by cad/standards.py. Add new component categories here instead of hard-coding values in tool functions.",
+  "version": "1.0.0",
+  "categories": {
+    "metal_parts": {
+      "layer_name": "PT-METAL",
+      "color_aci": 4,
+      "linetype": "Continuous",
+      "description": "Metal parts (steel profiles, clamps, conductor hardware)",
+      "is_helper": false
+    },
+    "insulators": {
+      "layer_name": "PT-INSULATOR",
+      "color_aci": 1,
+      "linetype": "Continuous",
+      "description": "Insulators (post and suspension insulators, bushings)",
+      "is_helper": false
+    },
+    "foundations": {
+      "layer_name": "PT-FOUNDATION",
+      "color_aci": 8,
+      "color_rgb": [128, 128, 128],
+      "linetype": "Continuous",
+      "description": "Foundations (concrete pads, piers, anchor blocks)",
+      "is_helper": false
+    },
+    "support_structures": {
+      "layer_name": "PT-SUPPORT",
+      "color_aci": 5,
+      "linetype": "Continuous",
+      "description": "Support structures (gantries, portals, equipment stands)",
+      "is_helper": false
+    },
+    "helper_lines": {
+      "layer_name": "PT-HELPER",
+      "color_aci": 2,
+      "linetype": "DASHED",
+      "description": "Helper/reference lines (axes, alignment and construction geometry)",
+      "is_helper": true
+    }
+  }
 }
+
