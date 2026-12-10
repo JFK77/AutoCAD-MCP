@@ -1,5 +1,5 @@
 {
-  "$comment": "Zentrale Layer-, Farb- und Bauteil-Zuordnungsregeln (Single Source of Truth). Wird in Phase 2 vollständig definiert und von cad/standards.py geladen und validiert.",
+  "$comment": "Central layer, color and component mapping rules (single source of truth). Fully defined in Phase 2; loaded and validated by cad/standards.py.",
   "version": "0.1.0",
   "categories": {}
 }

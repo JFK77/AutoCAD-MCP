@@ -1,12 +1,12 @@
-"""Phase-1-Verifikation: COM-Verbindung zu AutoCAD prüfen und Layer auflisten.
+"""Phase 1 verification: check the COM connection to AutoCAD and list layers.
 
-Nur lesend — es werden keine Objekte erzeugt und keine Layer geändert.
+Read-only — no objects are created and no layers are modified.
 
-Verwendung:
+Usage:
     python scripts/verify_connection_layers.py [--launch]
 
-    --launch  Startet AutoCAD, falls keine laufende Instanz gefunden wird
-              (Standard: nur an laufende Instanz anhängen).
+    --launch  Start AutoCAD if no running instance is found
+              (default: only attach to a running instance).
 """
 import argparse
 import sys
@@ -21,27 +21,27 @@ from autocad_mcp.cad.query import CADQuery  # noqa: E402
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launch", action="store_true",
-                        help="AutoCAD starten, falls keine Instanz läuft")
+                        help="start AutoCAD if no instance is running")
     args = parser.parse_args()
 
     conn = CADConnection()
     try:
         conn.connect(allow_launch=args.launch)
     except CADConnectionError as exc:
-        print(f"FEHLER: Keine Verbindung zu AutoCAD: {exc}")
-        print("Hinweis: AutoCAD mit einer Testzeichnung öffnen oder --launch verwenden.")
+        print(f"ERROR: Could not connect to AutoCAD: {exc}")
+        print("Hint: open AutoCAD with a test drawing, or pass --launch.")
         return 1
 
-    print(f"Verbunden: {conn.is_connected()} (ProgID-Konfiguration: {conn.config.prog_id})")
+    print(f"Connected: {conn.is_connected()} (configured ProgID: {conn.config.prog_id})")
 
     if conn.document is None:
-        print("FEHLER: AutoCAD läuft, aber es ist keine Zeichnung geöffnet.")
-        print("Hinweis: Eine (Test-)Zeichnung in AutoCAD öffnen und erneut ausführen.")
+        print("ERROR: AutoCAD is running, but no drawing is open.")
+        print("Hint: open a (test) drawing in AutoCAD and run again.")
         return 1
 
-    print(f"Aktive Zeichnung: {conn.document.Name}")
+    print(f"Active drawing: {conn.document.Name}")
     layers = CADQuery(conn).list_layers()
-    print(f"Layer ({len(layers)}):")
+    print(f"Layers ({len(layers)}):")
     for name in layers:
         print(f"  - {name}")
     return 0

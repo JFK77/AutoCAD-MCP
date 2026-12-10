@@ -1,11 +1,11 @@
-"""Laden, Validieren und Anwenden der zentralen CAD-Standards.
+"""Loading, validating and applying the central CAD standards.
 
-Phase 2 implementiert hier:
-- ``load_standards()``: lädt und validiert ``config/cad_standards.json``.
-- ``get_component_standard(category)``: liefert Layer/Farbe/Linientyp einer Kategorie.
-- ``ensure_layer_for_category(doc, category)``: legt Layer an bzw. prüft Farbe & Linientyp.
-- ``apply_standard_to_entity(doc, entity, category)``: weist Eigenschaften zu.
+Phase 2 implements here:
+- ``load_standards()``: loads and validates ``config/cad_standards.json``.
+- ``get_component_standard(category)``: returns layer/color/linetype for a category.
+- ``ensure_layer_for_category(doc, category)``: creates the layer or verifies color & linetype.
+- ``apply_standard_to_entity(doc, entity, category)``: assigns the properties.
 
-Ungültige oder unbekannte Kategorien müssen hart fehlschlagen,
-statt stillschweigend falsche Layer zu verwenden.
+Invalid or unknown categories must fail hard instead of silently
+using wrong layers.
 """

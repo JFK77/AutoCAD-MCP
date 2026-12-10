@@ -1,15 +1,15 @@
-# README_DEV — Lokale Entwicklungsumgebung
+# README_DEV — Local Development Environment
 
-Entwicklungs-Setup für den **primtech MCP-Server** auf Basis von
-[codesknight/AutoCAD-MCP](https://github.com/codesknight/AutoCAD-MCP) (MIT-Lizenz,
-siehe [LICENSE](./LICENSE) — Copyright-Hinweis des Upstream-Projekts bleibt erhalten).
+Development setup for the **primtech MCP server**, based on
+[codesknight/AutoCAD-MCP](https://github.com/codesknight/AutoCAD-MCP) (MIT license,
+see [LICENSE](./LICENSE) — the upstream copyright notice is preserved).
 
-## Voraussetzungen
+## Prerequisites
 
-- Windows mit installiertem **AutoCAD** (COM-ProgID wird aus
-  [src/autocad_mcp/config.json](./src/autocad_mcp/config.json) gelesen,
-  aktuell `AutoCAD.Application.25.1` mit Fallbacks).
-- **Python ≥ 3.11** (getestet mit 3.14).
+- Windows with **AutoCAD** installed (the COM ProgID is read from
+  [src/autocad_mcp/config.json](./src/autocad_mcp/config.json),
+  currently `AutoCAD.Application.25.1` with fallbacks).
+- **Python ≥ 3.11** (tested with 3.14).
 - Git.
 
 ## Setup (venv)
@@ -20,81 +20,81 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
-> Alternativ mit `uv`: `uv venv && uv pip install -e ".[dev]"`
+> Alternatively with `uv`: `uv venv && uv pip install -e ".[dev]"`
 
-## Verbindung zu AutoCAD verifizieren (Phase 1)
+## Verify the AutoCAD connection (Phase 1)
 
-1. AutoCAD starten und eine (Test-)Zeichnung öffnen.
-2. Verifikationsskript ausführen (nur lesend, listet Layer der aktiven Zeichnung):
+1. Start AutoCAD and open a (test) drawing.
+2. Run the verification script (read-only, lists the layers of the active drawing):
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\verify_connection_layers.py
 ```
 
-Optional `--launch`, um AutoCAD automatisch zu starten, falls keine Instanz läuft.
+Optionally pass `--launch` to start AutoCAD automatically if no instance is running.
 
-3. Integrationstest (überspringt sauber, wenn AutoCAD nicht läuft):
+3. Integration test (skips cleanly when AutoCAD is not running):
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest tests\test_connection.py -v -s --cad-integration
 ```
 
-## MCP-Server starten
+## Start the MCP server
 
-- **stdio** (Standard, z. B. für Claude Desktop / MCP-Clients):
+- **stdio** (default, e.g. for Claude Desktop / MCP clients):
 
   ```powershell
   .\.venv\Scripts\python.exe -m autocad_mcp.server
   ```
 
-- **Streamable HTTP** (Port 8931, für den Web-Client unter `web/`):
+- **Streamable HTTP** (port 8931, for the web client under `web/`):
 
   ```powershell
   .\.venv\Scripts\python.exe -m autocad_mcp.server --http
   ```
 
-## Tests (ohne AutoCAD)
+## Tests (without AutoCAD)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Tests mit Marker `cad_integration` benötigen eine laufende AutoCAD-Instanz
-und werden nur mit `--cad-integration` ausgeführt.
+Tests marked `cad_integration` require a running AutoCAD instance
+and only run with `--cad-integration`.
 
-## Projektstruktur (primtech-Erweiterungen)
+## Project structure (primtech extensions)
 
 ```
 ├── config/
-│   └── cad_standards.json   # Zentrale Layer-/Farb-/Bauteil-Regeln (Phase 2)
+│   └── cad_standards.json   # Central layer/color/component rules (Phase 2)
 ├── cad/
-│   ├── standards.py         # Laden/Validieren/Anwenden der Standards (Phase 2)
-│   └── transaction_guard.py # Dry-Run & Undo-Gruppen (Phase 3)
+│   ├── standards.py         # Load/validate/apply the standards (Phase 2)
+│   └── transaction_guard.py # Dry-run & undo groups (Phase 3)
 ├── tools/
-│   └── primtech_3d.py       # 3D-Erstellungs- & Prüf-Tools (Phase 4)
-├── src/autocad_mcp/         # Upstream-Kern (server.py → tools/ → cad/)
+│   └── primtech_3d.py       # 3D creation & verification tools (Phase 4)
+├── src/autocad_mcp/         # Upstream core (server.py → tools/ → cad/)
 ├── tests/
-└── ProjectPlan/             # Projektplan
+└── ProjectPlan/             # Project plan
 ```
 
-**Architekturregel (aus Upstream übernommen):** Drei Schichten —
-`server.py` (MCP-Einstieg) → `tools/` (Parameter-Validierung) → `cad/`
-(COM-Automatisierung). Keine COM-Aufrufe direkt in Tool-Funktionen.
-Die primtech-Erweiterungen (`cad/`, `tools/` auf Top-Level) folgen demselben
-Muster und verändern den Upstream-Kern nicht.
+**Architecture rule (adopted from upstream):** three layers —
+`server.py` (MCP entry) → `tools/` (parameter validation) → `cad/`
+(COM automation). No COM calls directly inside tool functions.
+The primtech extensions (top-level `cad/`, `tools/`) follow the same
+pattern and do not modify the upstream core.
 
-## Branch-Modell
+## Branch model
 
-- `main` — folgt `upstream/main` (codesknight/AutoCAD-MCP)
-- `develop` — Integrationsbranch für primtech-Erweiterungen
+- `main` — tracks `upstream/main` (codesknight/AutoCAD-MCP)
+- `develop` — integration branch for primtech extensions
 - `feat/cad-standards-config` — Phase 2
 - `feat/dry-run-undo` — Phase 3
 - `feat/pdf-3d-test` — Phase 4
 
-## ⚠️ Sicherheitshinweise
+## ⚠️ Safety notes
 
-- Der Server verbindet sich mit der **aktiven Zeichnung** der laufenden
-  AutoCAD-Instanz — das kann eine echte Projektzeichnung sein.
-- Schreibende Tests nur gegen eine neue/leere Testzeichnung ausführen.
-- Ab Phase 3 gilt: `dry_run=True` als Default, echte Änderungen nur in
-  Undo-Gruppen (per `_UNDO` rückgängig machbar).
+- The server connects to the **active drawing** of the running AutoCAD
+  instance — this may be a real project drawing.
+- Run writing tests only against a new/empty test drawing.
+- From Phase 3 on: `dry_run=True` is the default; real changes only inside
+  undo groups (revertible via `_UNDO`).

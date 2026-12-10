@@ -1,10 +1,10 @@
-"""3D-Erstellungs- und Prüf-Tools für primtech-Bauteile (Phase 4).
+"""3D creation and verification tools for primtech components (Phase 4).
 
-Geplant:
+Planned:
 - ``create_3d_components_from_spec(spec, dry_run=True)``:
-  erzeugt Grundkörper (box, cylinder, line/helper) mit Position, Maßen,
-  Ausrichtung und Einheitencheck (mm/m).
-- Nutzt zwingend ``cad.standards`` für Layer/Farbe/Linientyp je Kategorie
+  creates primitives (box, cylinder, line/helper) with position, dimensions,
+  orientation and unit check (mm/m).
+- Must use ``cad.standards`` for layer/color/linetype per category
   (metal_parts, insulators, foundations, support_structures, helper_lines)
-  und ``cad.transaction_guard`` für Dry-Run & Undo-Gruppen.
+  and ``cad.transaction_guard`` for dry-run & undo groups.
 """

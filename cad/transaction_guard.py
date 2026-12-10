@@ -1,10 +1,10 @@
-"""Sicherheitsmuster für schreibende CAD-Operationen (Phase 3).
+"""Safety pattern for writing CAD operations (Phase 3).
 
-Geplant:
-- ``dry_run: bool = True`` als Default aller schreibenden Operationen:
-  gibt einen strukturierten Plan (Bauteile, Layer, Farben, Parameter,
-  Validierungswarnungen) zurück, ohne AutoCAD zu verändern.
-- Bei ``dry_run=False``: Kapselung in AutoCAD-Undo-Gruppen
-  (``StartUndoMark`` / ``EndUndoMark``) mit sauberer Fehlerbehandlung
-  und Rollback-Hinweis.
+Planned:
+- ``dry_run: bool = True`` as the default for all writing operations:
+  returns a structured plan (components, layers, colors, parameters,
+  validation warnings) without modifying AutoCAD.
+- With ``dry_run=False``: wraps execution in AutoCAD undo groups
+  (``StartUndoMark`` / ``EndUndoMark``) with clean error handling
+  and a rollback hint.
 """

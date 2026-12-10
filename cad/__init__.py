@@ -1,6 +1,6 @@
-"""primtech-Erweiterungen: zentrale CAD-Regeln und Sicherheitsmuster.
+"""primtech extensions: central CAD rules and safety patterns.
 
-Dieses Paket ist bewusst von ``autocad_mcp.cad`` (Upstream-COM-Schicht)
-getrennt. Es enthält projektspezifische Regeln (Layer/Farben) und den
-Dry-Run-/Undo-Guard, die die Upstream-Schicht nutzen, aber nicht verändern.
+This package is intentionally separate from ``autocad_mcp.cad`` (the upstream
+COM layer). It contains project-specific rules (layers/colors) and the
+dry-run/undo guard, which use the upstream layer but do not modify it.
 """
