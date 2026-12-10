@@ -41,16 +41,17 @@ Optionally pass `--launch` to start AutoCAD automatically if no instance is runn
 
 ## Start the MCP server
 
-- **stdio** (default, e.g. for Claude Desktop / MCP clients):
+- **primtech server** (upstream tools + primtech 3D tools — use this one):
+
+  ```powershell
+  .\.venv\Scripts\python.exe primtech_server.py           # stdio
+  .\.venv\Scripts\python.exe primtech_server.py --http    # streamable HTTP, port 8931
+  ```
+
+- **Upstream server only** (without primtech extensions):
 
   ```powershell
   .\.venv\Scripts\python.exe -m autocad_mcp.server
-  ```
-
-- **Streamable HTTP** (port 8931, for the web client under `web/`):
-
-  ```powershell
-  .\.venv\Scripts\python.exe -m autocad_mcp.server --http
   ```
 
 ## Tests (without AutoCAD)
@@ -69,9 +70,14 @@ and only run with `--cad-integration`.
 │   └── cad_standards.json   # Central layer/color/component rules (Phase 2)
 ├── cad/
 │   ├── standards.py         # Load/validate/apply the standards (Phase 2)
-│   └── transaction_guard.py # Dry-run & undo groups (Phase 3)
+│   ├── transaction_guard.py # Dry-run & undo groups (Phase 3)
+│   └── solids.py            # 3D primitives (COM layer, Phase 4)
 ├── tools/
-│   └── primtech_3d.py       # 3D creation & verification tools (Phase 4)
+│   └── primtech_3d.py       # 3D creation tool + PDF workflow guide (Phase 4)
+├── primtech_server.py       # MCP entry: upstream tools + primtech tools
+├── examples/
+│   ├── pdf/                 # Put example input PDFs here
+│   └── specs/               # Example component specs (derived from PDFs)
 ├── src/autocad_mcp/         # Upstream core (server.py → tools/ → cad/)
 ├── tests/
 └── ProjectPlan/             # Project plan
@@ -90,6 +96,19 @@ pattern and do not modify the upstream core.
 - `feat/cad-standards-config` — Phase 2
 - `feat/dry-run-undo` — Phase 3
 - `feat/pdf-3d-test` — Phase 4
+
+## PDF → 3D workflow (Phase 4)
+
+1. Put your input PDF in `examples/pdf/` (e.g. `examples/pdf/my-spec.pdf`).
+2. Open/attach the PDF in the MCP client (chat agent) — the client extracts
+   text/images and derives a structured component spec
+   (see `examples/specs/substation_bay_example.json`).
+3. The client calls `create_3d_components_from_spec` with `dry_run=true`
+   (plan preview: layers, colors, converted units, warnings).
+4. After review, the same call with `dry_run=false` creates the geometry —
+   all inside one undo group (a single UNDO reverts the whole batch).
+
+The `get_pdf_to_spec_guide` tool returns these instructions to any client.
 
 ## ⚠️ Safety notes
 

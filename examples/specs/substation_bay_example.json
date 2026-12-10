@@ -1,0 +1,48 @@
+{
+  "$comment": "Example component spec for create_3d_components_from_spec, as a client would derive it from a PDF datasheet plus user instructions. Units: metres. Pass the 'components' array and 'units' to the tool.",
+  "units": "m",
+  "components": [
+    {
+      "kind": "box",
+      "category": "foundations",
+      "name": "foundation-F1",
+      "position": [0.0, 0.0, -0.8],
+      "length": 2.0,
+      "width": 2.0,
+      "height": 0.8
+    },
+    {
+      "kind": "box",
+      "category": "support_structures",
+      "name": "support-column-S1",
+      "position": [0.0, 0.0, 0.0],
+      "length": 0.3,
+      "width": 0.3,
+      "height": 2.5
+    },
+    {
+      "kind": "cylinder",
+      "category": "insulators",
+      "name": "post-insulator-I1",
+      "position": [0.0, 0.0, 2.5],
+      "radius": 0.15,
+      "height": 1.2
+    },
+    {
+      "kind": "box",
+      "category": "metal_parts",
+      "name": "terminal-pad-M1",
+      "position": [0.0, 0.0, 3.7],
+      "length": 0.4,
+      "width": 0.4,
+      "height": 0.05
+    },
+    {
+      "kind": "helper",
+      "category": "helper_lines",
+      "name": "axis-A",
+      "start": [0.0, -3.0, 0.0],
+      "end": [0.0, 3.0, 0.0]
+    }
+  ]
+}
