@@ -629,3 +629,9 @@ cd D:\LiuYanhong\Projects\BISHE\data\Models
 - 全量298 passed/34 skipped，六个改动 Python 文件 ruff I/F 通过；真实内存 MCP 往返和 ACK 前后失败/重复不派发负例通过。新增路径、篡改、关闭、更名、只读内存编辑及记录丢失检查；symlink 负例因本机权限跳过，未冒充实测通过。
 - 两轮独立真实 AutoCAD 2026：导入 Cader 已验收房子48/电路77实体，生产新文件 API 保存/哈希/只读重开/原生几何文字比对通过，原文件不变。此为已验收 DWG 的 API 回归，不是新 Cader/模型联合执行；后者待客户端接入。早期属性读取中止和两次 Open ACK 后集合变化失败全部保留，生产遇其他未命名空图先拒绝，不放宽集合守卫。
 - 自建失败实例25444/34428/77672经身份核对后强制清理；成功76764/19172正常关闭并退出。已有48984/49292/59304保留，21份既有用户文件摘要相同，未修改 Cader 代码或旧屏障。公开契约、复现脚本及脱敏失败/成功报告见 docs/validation/2026-11-25-com-artifact-p1.md；字段投影、截图映射及客户端正式接入仍为后续 P1。
+
+
+## 2026-12-10
+
+- Phase 1 (primtech fork): initialized local repo tracking codesknight/AutoCAD-MCP as upstream; created develop + feature branches; added top-level config/, cad/, tools/ scaffolding, README_DEV.md and scripts/verify_connection_layers.py (read-only COM connection check). Verified live connection and layer listing against AutoCAD 2026 (ProgID AutoCAD.Application.25.1). Project language switched to English for all new content.
+- Phase 2 (central CAD standards): implemented config/cad_standards.json (5 component categories: metal_parts, insulators, foundations, support_structures, helper_lines; layer_name/color_aci/optional color_rgb/linetype/description/is_helper) and cad/standards.py (load_standards with hard-failing validation listing all problems, get_component_standard, ensure_layer_for_category with linetype auto-load from acad.lin and idempotent drift correction, apply_standard_to_entity resetting entity color/linetype to ByLayer). Rationale: single source of truth for layers/colors instead of hard-coded values in tools. Tests: 23 offline + 8 live AutoCAD integration tests, all passing; scratch drawings closed after the run.
