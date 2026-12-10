@@ -1,0 +1,5 @@
+{
+  "$comment": "Zentrale Layer-, Farb- und Bauteil-Zuordnungsregeln (Single Source of Truth). Wird in Phase 2 vollständig definiert und von cad/standards.py geladen und validiert.",
+  "version": "0.1.0",
+  "categories": {}
+}
