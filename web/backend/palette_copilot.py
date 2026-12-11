@@ -74,6 +74,7 @@ class PendingCall:
 
 class CopilotChat:
     def __init__(self) -> None:
+        self.mcp_server = "primtech"
         self.client: Any = None
         self.session: Any = None
         self.task: asyncio.Task | None = None
@@ -113,7 +114,8 @@ class CopilotChat:
             schema = schemas.get(invocation.tool_name)
             if schema is None:
                 return ToolResult(text_result_for_llm="Unknown tool.", result_type="failure")
-            error = palette_mcp.variant_input_error(invocation.tool_name, invocation.arguments, schema)
+            error = (palette_mcp.variant_input_error(invocation.tool_name, invocation.arguments, schema)
+                     if self.mcp_server == "primtech" else None)
             if error:
                 return ToolResult(text_result_for_llm=error, result_type="failure")
             future = asyncio.get_running_loop().create_future()
@@ -175,15 +177,22 @@ class CopilotChat:
                     await waiting
 
     async def decide(self, approved: bool) -> dict:
-        from copilot.tools import ToolResult
+        from copilot.tools import ToolBinaryResult, ToolResult
 
         call = self.pending
         if call is None:
             raise RuntimeError("No Copilot tool call is awaiting approval.")
         self.pending = None
         if approved:
-            result = await palette_mcp.call_tool(call.name, call.arguments)
-            call.result.set_result(ToolResult(text_result_for_llm=result))
+            if self.mcp_server == "primtech":
+                result = await palette_mcp.call_tool(call.name, call.arguments)
+            else:
+                result = await palette_mcp.call_tool(call.name, call.arguments, self.mcp_server)
+            if isinstance(result, palette_mcp.ImageToolResult):
+                binary = [ToolBinaryResult(data=data, mime_type=media) for media, data in result.images]
+                call.result.set_result(ToolResult(text_result_for_llm=result.text, binary_results_for_llm=binary))
+            else:
+                call.result.set_result(ToolResult(text_result_for_llm=result))
         else:
             call.result.set_result(ToolResult(
                 text_result_for_llm="The user declined this tool call. Do not execute it.",

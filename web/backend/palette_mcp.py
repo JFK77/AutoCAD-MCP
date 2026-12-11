@@ -1,16 +1,54 @@
 """Own one MCP session in a dedicated task across palette HTTP requests."""
 import asyncio
+import base64
+import binascii
 import logging
+from dataclasses import dataclass
 
 from jsonschema import Draft202012Validator
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import McpError
 
 from web.backend.mcp_client import AUTOCAD_MCP_URL, TOOL_CALL_TIMEOUT
 
-_queue: asyncio.Queue | None = None
-_worker: asyncio.Task | None = None
+CAD_MCP_URL = "http://127.0.0.1:8932/mcp"
+_workers: dict[str, tuple[asyncio.Queue, asyncio.Task]] = {}
 _logger = logging.getLogger(__name__)
+
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_IMAGES = 5
+IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+
+@dataclass(frozen=True)
+class ImageToolResult:
+    text: str
+    images: list[tuple[str, str]]
+
+
+def _tool_result(content) -> str | ImageToolResult:
+    text = []
+    images = []
+    for block in content:
+        if block.type == "text":
+            text.append(block.text)
+        elif block.type == "image":
+            if block.mimeType not in IMAGE_MIME_TYPES:
+                raise ValueError(f"Unsupported MCP image type: {block.mimeType}")
+            if len(images) >= MAX_IMAGES or len(block.data) > ((MAX_IMAGE_BYTES + 2) // 3) * 4:
+                raise ValueError("MCP image output exceeds the palette image limit.")
+            try:
+                data = base64.b64decode(block.data, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise ValueError("MCP tool returned invalid image data.") from exc
+            if not data or len(data) > MAX_IMAGE_BYTES:
+                raise ValueError("MCP image output is empty or exceeds 8 MiB.")
+            images.append((block.mimeType, block.data))
+        else:
+            text.append(f"[Unsupported MCP content type: {block.type}; not sent to the model.]")
+    result = "\n".join(text)
+    return ImageToolResult(result, images) if images else result
 
 
 def variant_input_error(name: str, arguments: dict, schema: dict) -> str | None:
@@ -35,10 +73,10 @@ def variant_input_error(name: str, arguments: dict, schema: dict) -> str | None:
             "Correct the arguments and propose the tool again.\n" + "\n".join(details))
 
 
-async def _run(queue: asyncio.Queue) -> None:
+async def _run(queue: asyncio.Queue, url: str) -> None:
     failure: Exception | None = None
     try:
-        async with streamable_http_client(AUTOCAD_MCP_URL) as (read, write, _):
+        async with streamable_http_client(url) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 while True:
@@ -53,13 +91,14 @@ async def _run(queue: asyncio.Queue) -> None:
                             response = await session.call_tool(
                                 name, arguments, read_timeout_seconds=TOOL_CALL_TIMEOUT
                             )
-                            result = "\n".join(
-                                block.text for block in response.content if block.type == "text"
-                            )
                             if response.isError:
                                 if not future.done():
-                                    future.set_exception(RuntimeError(f"MCP tool {name} failed: {result}"))
+                                    detail = "\n".join(
+                                        block.text for block in response.content if block.type == "text"
+                                    )
+                                    future.set_exception(RuntimeError(f"MCP tool {name} failed: {detail}"))
                                 continue
+                            result = _tool_result(response.content)
                     except Exception as exc:
                         if not future.done():
                             future.set_exception(exc)
@@ -78,30 +117,41 @@ async def _run(queue: asyncio.Queue) -> None:
                     future.set_exception(RuntimeError(f"MCP session stopped: {failure}"))
 
 
-async def _request(method: str, name: str = "", arguments: dict | None = None):
-    global _queue, _worker
-    if _worker is None or _worker.done():
-        _queue = asyncio.Queue()
-        _worker = asyncio.create_task(_run(_queue))
-    assert _queue is not None
+async def _request(method: str, name: str = "", arguments: dict | None = None,
+                   server: str = "primtech", *, reconnect: bool = True):
+    urls = {"primtech": AUTOCAD_MCP_URL, "cad-mcp": CAD_MCP_URL}
+    if server not in urls:
+        raise ValueError(f"Unsupported MCP server: {server}")
+    worker = _workers.get(server)
+    if worker is None or worker[1].done():
+        queue = asyncio.Queue()
+        worker = (queue, asyncio.create_task(_run(queue, urls[server])))
+        _workers[server] = worker
+    queue, _ = worker
     future = asyncio.get_running_loop().create_future()
-    await _queue.put((method, name, arguments or {}, future))
-    return await future
+    await queue.put((method, name, arguments or {}, future))
+    try:
+        return await future
+    except McpError as exc:
+        if (method != "list" or not reconnect or exc.error.code != 32600
+                or exc.error.message != "Session terminated"):
+            raise
+        await worker[1]
+        _logger.info("Reconnecting MCP session after server restart: %s", server)
+        return await _request(method, name, arguments, server, reconnect=False)
 
 
-async def list_tools():
-    return await _request("list")
+async def list_tools(server: str = "primtech"):
+    return await _request("list", server=server)
 
 
-async def call_tool(name: str, arguments: dict) -> str:
-    return await _request("call", name, arguments)
+async def call_tool(name: str, arguments: dict, server: str = "primtech") -> str | ImageToolResult:
+    return await _request("call", name, arguments, server)
 
 
 async def close() -> None:
-    global _queue, _worker
-    if _worker is not None and not _worker.done():
-        assert _queue is not None
-        await _queue.put(None)
-        await _worker
-    _queue = None
-    _worker = None
+    for queue, worker in _workers.values():
+        if not worker.done():
+            await queue.put(None)
+            await worker
+    _workers.clear()

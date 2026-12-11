@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ImageContent, TextContent
 
 from web.backend import palette, palette_mcp
 from web.backend.app import app
@@ -898,8 +899,216 @@ def test_palette_mcp_connection_failure_reaches_caller(monkeypatch):
     asyncio.run(exercise())
 
 
-def test_real_provider_and_mcp_roundtrip(monkeypatch):
+def test_palette_mcp_separates_servers_and_preserves_images(monkeypatch):
+    opened = []
+
+    @asynccontextmanager
+    async def transport(url):
+        opened.append(url)
+        yield url, "writer", None
+
+    class FakeSession:
+        def __init__(self, read, _write):
+            self.url = read
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            pass
+
+        async def initialize(self):
+            pass
+
+        async def list_tools(self):
+            return SimpleNamespace(tools=[self.url])
+
+        async def call_tool(self, *_args, **_kwargs):
+            return SimpleNamespace(isError=False, content=[
+                SimpleNamespace(type="text", text="Screenshot taken"),
+                SimpleNamespace(type="image", mimeType="image/png",
+                                data=base64.b64encode(b"image data").decode()),
+            ])
+
+    monkeypatch.setattr(palette_mcp, "streamable_http_client", transport)
+    monkeypatch.setattr(palette_mcp, "ClientSession", FakeSession)
+
+    async def exercise():
+        try:
+            assert await palette_mcp.list_tools() == [palette_mcp.AUTOCAD_MCP_URL]
+            assert await palette_mcp.list_tools("cad-mcp") == [palette_mcp.CAD_MCP_URL]
+            assert await palette_mcp.list_tools() == [palette_mcp.AUTOCAD_MCP_URL]
+            result = await palette_mcp.call_tool("screenshot", {}, "cad-mcp")
+            assert result.text == "Screenshot taken"
+            assert result.images == [("image/png", base64.b64encode(b"image data").decode())]
+        finally:
+            await palette_mcp.close()
+
+    asyncio.run(exercise())
+    assert opened == [palette_mcp.AUTOCAD_MCP_URL, palette_mcp.CAD_MCP_URL]
+
+
+@pytest.mark.parametrize("data,mime", [("!", "image/png"), ("", "image/png"), ("YQ==", "image/svg+xml")])
+def test_invalid_mcp_images_fail_explicitly(data, mime):
+    with pytest.raises(ValueError):
+        palette_mcp._tool_result([SimpleNamespace(type="image", data=data, mimeType=mime)])
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_screenshot_is_forwarded_after_all_tool_results_without_extra_approval(monkeypatch, provider):
+    from web.backend.providers.anthropic_provider import AnthropicProvider
+    from web.backend.providers.openai_provider import OpenAIProvider
+
+    image = base64.b64encode(b"test screenshot").decode()
+    llm = AnthropicProvider() if provider == "anthropic" else OpenAIProvider()
+    seen = []
+
+    async def chat(messages, tools, api_key, base_url):
+        if not seen:
+            seen.append("first")
+            messages.append({"role": "assistant", "content": "Calling tools"})
+            return ProviderResult(None, [
+                ToolCall("1", "screenshot", {}), ToolCall("2", "list_entities", {}),
+            ])
+        seen.append(list(messages))
+        return ProviderResult("Compared", [])
+
+    async def list_tools(server):
+        return [SimpleNamespace(name=name, inputSchema={}) for name in ("screenshot", "list_entities")]
+
+    async def call_tool(name, arguments, server):
+        if name == "screenshot":
+            return palette_mcp.ImageToolResult("Screenshot captured", [("image/png", image)])
+        return "Entities listed"
+
+    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(palette, "_build_provider", lambda *_: (llm, lambda x: x))
+    monkeypatch.setattr(palette_mcp, "list_tools", list_tools)
+    monkeypatch.setattr(palette_mcp, "call_tool", call_tool)
+    with TestClient(app) as client:
+        turn = {"session_id": "u" * 32, "provider": provider, "mcp_server": "cad-mcp", "message": "Check"}
+        proposal = client.post("/api/palette/turn", json=turn).json()
+        assert proposal["type"] == "approval"
+        result = client.post("/api/palette/decision", json={
+            "session_id": turn["session_id"], "approval_id": proposal["approval_id"],
+            "approved": True, "approve_session": True,
+        })
+        assert result.json() == {"type": "reply", "text": "Compared"}
+
+    messages = seen[1]
+    assert messages[-1]["role"] == "user"
+    if provider == "anthropic":
+        assert [item["tool_use_id"] for item in messages[-2]["content"]] == ["1", "2"]
+        assert messages[-1]["content"][1]["source"]["data"] == image
+    else:
+        assert [item["tool_call_id"] for item in messages[-3:-1]] == ["1", "2"]
+        assert messages[-1]["content"][1]["image_url"]["url"] == f"data:image/png;base64,{image}"
+
+
+def test_copilot_forwards_screenshot_binary(monkeypatch):
+    pytest.importorskip("copilot")
+    from web.backend.palette_copilot import CopilotChat, PendingCall
+
+    async def exercise():
+        image = base64.b64encode(b"test screenshot").decode()
+
+        async def call_tool(name, arguments, server):
+            return palette_mcp.ImageToolResult("Screenshot", [("image/png", image)])
+
+        async def next_result():
+            return {"type": "reply", "text": "Done"}
+
+        monkeypatch.setattr(palette_mcp, "call_tool", call_tool)
+        chat = CopilotChat()
+        chat.mcp_server = "cad-mcp"
+        chat.next_result = next_result
+        future = asyncio.get_running_loop().create_future()
+        chat.pending = PendingCall("screenshot", {}, future)
+        await chat.decide(True)
+        result = future.result()
+        assert result.text_result_for_llm == "Screenshot"
+        assert len(result.binary_results_for_llm) == 1
+        assert result.binary_results_for_llm[0].data == image
+        assert result.binary_results_for_llm[0].mime_type == "image/png"
+
+    asyncio.run(exercise())
+
+
+def test_server_selection_is_bound_to_chat_and_approval(monkeypatch):
+    seen = []
+
+    class FakeProvider:
+        async def chat(self, messages, tools, api_key, base_url):
+            if not any(item.get("role") == "tool" for item in messages):
+                return ProviderResult(None, [ToolCall("1", "draw_line", {})])
+            return ProviderResult("Done", [])
+
+        def format_tool_result(self, call, result):
+            return {"role": "tool", "content": result}
+
+    async def list_tools(server):
+        seen.append(("list", server))
+        return [SimpleNamespace(name="draw_line", inputSchema={})]
+
+    async def call_tool(name, arguments, server):
+        seen.append(("call", server, name))
+        return "ok"
+
+    monkeypatch.setattr(palette, "_build_provider", lambda *_: (FakeProvider(), lambda x: x))
+    monkeypatch.setattr(palette_mcp, "list_tools", list_tools)
+    monkeypatch.setattr(palette_mcp, "call_tool", call_tool)
+    with TestClient(app) as client:
+        turn = {"session_id": "s" * 32, "provider": "openai", "mcp_server": "cad-mcp", "message": "Draw"}
+        proposal = client.post("/api/palette/turn", json=turn).json()
+        assert proposal["type"] == "approval"
+        assert seen == [("list", "cad-mcp")]
+        assert client.post("/api/palette/turn", json={**turn, "mcp_server": "primtech"}).status_code == 409
+        result = client.post("/api/palette/decision", json={
+            "session_id": turn["session_id"], "approval_id": proposal["approval_id"], "approved": True,
+        })
+        assert result.json() == {"type": "reply", "text": "Done"}
+        assert ("call", "cad-mcp", "draw_line") in seen
+        assert client.post("/api/palette/turn", json={**turn, "session_id": "t" * 32,
+                                                     "mcp_server": "unknown"}).status_code == 400
+
+
+def test_copilot_approved_tool_uses_selected_server(monkeypatch):
+    pytest.importorskip("copilot")
+    from web.backend.palette_copilot import CopilotChat, PendingCall
+
+    async def exercise():
+        seen = []
+
+        async def call_tool(name, arguments, server):
+            seen.append((name, server))
+            return "ok"
+
+        async def next_result():
+            return {"type": "reply", "text": "Done"}
+
+        monkeypatch.setattr(palette_mcp, "call_tool", call_tool)
+        chat = CopilotChat()
+        chat.mcp_server = "cad-mcp"
+        chat.next_result = next_result
+        result = asyncio.get_running_loop().create_future()
+        chat.pending = PendingCall("draw_line", {}, result)
+        assert (await chat.decide(True))["type"] == "reply"
+        assert seen == [("draw_line", "cad-mcp")]
+        assert result.result().text_result_for_llm == "ok"
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mcp_server,url_name", [
+    ("primtech", "AUTOCAD_MCP_URL"), ("cad-mcp", "CAD_MCP_URL"),
+])
+def test_real_provider_and_mcp_roundtrip(monkeypatch, mcp_server, url_name):
     requests = []
+    tool_name = "screenshot" if mcp_server == "cad-mcp" else "get_pdf_to_spec_guide"
+    screenshot_data = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+        "/x8AAwMCAO+/aXcAAAAASUVORK5CYII="
+    )
 
     class ModelHandler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -910,7 +1119,7 @@ def test_real_provider_and_mcp_roundtrip(monkeypatch):
                 message = {
                     "role": "assistant", "content": "Reviewing the guide",
                     "tool_calls": [{"id": "call_1", "type": "function",
-                                    "function": {"name": "get_pdf_to_spec_guide", "arguments": "{}"}}],
+                                    "function": {"name": tool_name, "arguments": "{}"}}],
                 }
                 reason = "tool_calls"
             else:
@@ -940,6 +1149,11 @@ def test_real_provider_and_mcp_roundtrip(monkeypatch):
     def get_pdf_to_spec_guide() -> str:
         return "Use 3D solids."
 
+    @mcp.tool()
+    def screenshot():
+        return [ImageContent(type="image", mimeType="image/png", data=screenshot_data),
+                TextContent(type="text", text="Screenshot taken")]
+
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen()
@@ -954,7 +1168,7 @@ def test_real_provider_and_mcp_roundtrip(monkeypatch):
         while not server.started and time.monotonic() < deadline:
             time.sleep(0.01)
         assert server.started, "Local MCP test server did not start"
-        monkeypatch.setattr(palette_mcp, "AUTOCAD_MCP_URL", f"http://127.0.0.1:{mcp_port}/mcp")
+        monkeypatch.setattr(palette_mcp, url_name, f"http://127.0.0.1:{mcp_port}/mcp")
 
         pdf = fitz.open()
         page = pdf.new_page()
@@ -965,6 +1179,7 @@ def test_real_provider_and_mcp_roundtrip(monkeypatch):
             session_id = "e" * 32
             result = client.post("/api/palette/turn", json={
                 "session_id": session_id, "provider": "openai_compatible", "model": "test-model",
+                "mcp_server": mcp_server,
                 "base_url": f"http://127.0.0.1:{model_server.server_port}/v1",
                 "message": "Review this specification",
                 "attachments": [{"name": "spec.pdf", "data_base64": encoded}],
@@ -972,7 +1187,7 @@ def test_real_provider_and_mcp_roundtrip(monkeypatch):
             assert result.status_code == 200, result.text
             approval = result.json()
             assert approval["type"] == "approval"
-            assert approval["name"] == "get_pdf_to_spec_guide"
+            assert approval["name"] == tool_name
             assert len(requests) == 1
             result = client.post("/api/palette/decision", json={
                 "session_id": session_id, "approval_id": approval["approval_id"], "approved": True,
@@ -983,8 +1198,13 @@ def test_real_provider_and_mcp_roundtrip(monkeypatch):
         content = requests[0]["messages"][0]["content"]
         assert "Width 120 mm" in content[0]["text"]
         assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
-        assert any(message.get("role") == "tool" and "3D solids" in message["content"]
-                   for message in requests[1]["messages"])
+        if mcp_server == "cad-mcp":
+            assert requests[1]["messages"][-1]["content"][1]["image_url"]["url"] == (
+                f"data:image/png;base64,{screenshot_data}"
+            )
+        else:
+            assert any(message.get("role") == "tool" and "3D solids" in message["content"]
+                       for message in requests[1]["messages"])
     finally:
         model_server.shutdown()
         model_server.server_close()

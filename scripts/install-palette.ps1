@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$AutoCADDir,
-    [string]$DotnetPath = 'dotnet'
+    [string]$DotnetPath = 'dotnet',
+    [string]$CadMcpDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
@@ -19,6 +20,16 @@ $buildDir = Join-Path $projectRoot 'plugin\AutoCADBridge\bin\Release\net8.0-wind
 foreach ($artifact in @('AutoCADBridge.dll', 'AutoCADBridge.deps.json', 'AutoCADBridge.runtimeconfig.json')) {
     Copy-Item -LiteralPath (Join-Path $buildDir $artifact) -Destination $destination -Force
 }
+if (-not $CadMcpDir) {
+    $CadMcpDir = Join-Path (Split-Path $projectRoot -Parent) 'prMCP\CAD-MCP'
+}
+$serviceSettings = @{
+    project_root = $projectRoot
+    python_path = Join-Path $projectRoot '.venv\Scripts\python.exe'
+    cad_mcp_dir = [System.IO.Path]::GetFullPath($CadMcpDir)
+    log_dir = Join-Path $destination 'logs'
+}
+$serviceSettings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'palette-services.json') -Encoding UTF8
 $dllPath = (Join-Path $destination 'AutoCADBridge.dll').Replace('\', '\\').Replace('"', '\"')
 $lisp = @"
 (defun c:PRIMTECH_LOAD (/ result)

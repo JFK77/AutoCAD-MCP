@@ -10,6 +10,7 @@ dependencies = [
     "pydantic",
     "httpx",
     "jsonschema>=4,<5",
+    "psutil>=5.9,<8",
 ]
 
 [project.optional-dependencies]

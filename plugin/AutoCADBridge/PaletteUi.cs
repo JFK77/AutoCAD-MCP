@@ -57,6 +57,7 @@ internal sealed class ModellerControl : UserControl
         Timeout = TimeSpan.FromMinutes(10)
     };
     private readonly ComboBox provider = new();
+    private readonly ComboBox mcpServer = new();
     private readonly ComboBox model = new() { IsEditable = true };
     private readonly TextBox baseUrl = new();
     private readonly PasswordBox apiKey = new();
@@ -98,8 +99,20 @@ internal sealed class ModellerControl : UserControl
     };
     private readonly Button send = new() { Content = "Send" };
     private readonly Button reset = new() { Content = "New chat" };
+    private readonly Button retryServices = new() { Content = "Retry local services" };
+    private readonly TextBlock mcpStatus = new() {
+        Text = "MCP status: checking...", Foreground = Muted, TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(0, 5, 0, 5)
+    };
+    private readonly Button startMcp = new() { Content = "Start MCP" };
+    private readonly Button stopMcp = new() { Content = "Stop MCP" };
+    private readonly Button refreshMcp = new() { Content = "Refresh MCP status" };
     private string sessionId = Guid.NewGuid().ToString("N");
     private bool started;
+    private bool servicesStarting;
+    private bool servicesStarted;
+    private bool mcpReady;
+    private bool mcpCanStop;
 
     internal ModellerControl()
     {
@@ -237,6 +250,37 @@ internal sealed class ModellerControl : UserControl
         settings.Margin = new Thickness(14);
         settings.Children.Add(new TextBlock { Text = "Settings", FontSize = 18, FontWeight = FontWeights.Bold,
             Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 6) });
+        mcpServer.Items.Add("Primtech MCP (default)");
+        mcpServer.Items.Add("CAD-MCP (daobataotie)");
+        mcpServer.SelectedIndex = 0;
+        AddSetting("MCP server", mcpServer,
+            "CAD-MCP uses 127.0.0.1:8932. Its tools and 3D capabilities differ.");
+        settings.Children.Add(mcpStatus);
+        var mcpButtons = new Grid();
+        mcpButtons.ColumnDefinitions.Add(new ColumnDefinition());
+        mcpButtons.ColumnDefinitions.Add(new ColumnDefinition());
+        StyleButton(startMcp);
+        StyleButton(stopMcp);
+        startMcp.Margin = new Thickness(0, 0, 4, 0);
+        stopMcp.Margin = new Thickness(4, 0, 0, 0);
+        mcpButtons.Children.Add(startMcp);
+        Grid.SetColumn(stopMcp, 1);
+        mcpButtons.Children.Add(stopMcp);
+        settings.Children.Add(mcpButtons);
+        StyleButton(refreshMcp);
+        refreshMcp.Margin = new Thickness(0, 5, 0, 0);
+        settings.Children.Add(refreshMcp);
+        settings.Children.Add(new TextBlock {
+            Text = "Stop only when no clients are modelling. Only palette-managed servers can be stopped here.",
+            Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 8)
+        });
+        mcpServer.SelectionChanged += async (_, _) => await ManageMcp("status");
+        startMcp.Click += async (_, _) => await ManageMcp("start");
+        stopMcp.Click += async (_, _) => await ManageMcp("stop");
+        refreshMcp.Click += async (_, _) => await ManageMcp("status");
+        StyleButton(retryServices);
+        retryServices.Click += async (_, _) => await StartServices();
+        settings.Children.Add(retryServices);
         provider.Items.Add("Claude (Anthropic)");
         provider.Items.Add("OpenAI");
         provider.Items.Add("OpenAI-compatible / local");
@@ -302,8 +346,75 @@ internal sealed class ModellerControl : UserControl
         SelectTab(false);
         send.Click += async (_, _) => await Send();
         reset.Click += async (_, _) => await Reset();
-        Append("System", "Open a blank drawing. Start the Primtech MCP server and local web backend, "
-            + "then configure a model. One approval allows CAD tools for the chat. COM can target a different active AutoCAD instance.");
+        Append("System", "Open a blank drawing. Local services start automatically when this palette opens. "
+            + "One approval allows CAD tools for the chat. "
+            + "COM can target a different active AutoCAD instance.");
+        Loaded += async (_, _) => {
+            if (!servicesStarted) {
+                servicesStarted = true;
+                await StartServices();
+            }
+        };
+    }
+
+    private async Task StartServices()
+    {
+        if (servicesStarting) return;
+        servicesStarting = true;
+        UpdateServiceControls();
+        send.IsEnabled = false;
+        Append("System", "Starting or checking local services...");
+        try {
+            Append("System", await PaletteServices.StartAsync());
+        }
+        catch (Exception ex) {
+            Diagnostics.Record("palette-services", ex);
+            Append("Error", "Could not check or start local services: " + ex.Message);
+        }
+        finally {
+            servicesStarting = false;
+            send.IsEnabled = true;
+        }
+        await ManageMcp("status");
+    }
+
+    private void UpdateServiceControls()
+    {
+        retryServices.IsEnabled = !servicesStarting;
+        refreshMcp.IsEnabled = !servicesStarting;
+        mcpServer.IsEnabled = !servicesStarting;
+        startMcp.IsEnabled = !servicesStarting && !mcpReady && !mcpCanStop;
+        stopMcp.IsEnabled = !servicesStarting && mcpCanStop;
+    }
+
+    private async Task ManageMcp(string action)
+    {
+        if (servicesStarting) return;
+        servicesStarting = true;
+        UpdateServiceControls();
+        send.IsEnabled = false;
+        try {
+            var server = mcpServer.SelectedIndex == 1 ? "cad-mcp" : "primtech";
+            var result = await PaletteServices.ManageMcpAsync(action, server);
+            mcpReady = result.GetProperty("ok").GetBoolean();
+            mcpCanStop = result.GetProperty("can_stop").GetBoolean();
+            var text = $"{result.GetProperty("name").GetString()}: {result.GetProperty("detail").GetString()}";
+            mcpStatus.Text = text;
+            mcpStatus.Foreground = mcpReady ? Blue : Muted;
+            if (action != "status") Append("System", text);
+        }
+        catch (Exception ex) {
+            Diagnostics.Record("palette-mcp-service", ex);
+            mcpReady = false;
+            mcpCanStop = false;
+            mcpStatus.Text = "MCP status unavailable: " + ex.Message;
+            Append("Error", mcpStatus.Text);
+        }
+        finally {
+            servicesStarting = false;
+            send.IsEnabled = true;
+            UpdateServiceControls();
+        }
     }
 
     private static Brush Brush(string value) => (Brush)new BrushConverter().ConvertFromString(value)!;
@@ -524,6 +635,7 @@ internal sealed class ModellerControl : UserControl
             prompt.Clear();
             var payload = new {
                 session_id = sessionId, provider = ProviderName(), model = Optional(model.Text),
+                mcp_server = mcpServer.SelectedIndex == 1 ? "cad-mcp" : "primtech",
                 base_url = ProviderName() == "openai_compatible" ? Optional(baseUrl.Text) : null,
                 api_key = ProviderName() == "github_copilot" ? "" : apiKey.Password, message = text, attachments,
                 stream_progress = ProviderName() == "openai_compatible"
@@ -541,6 +653,7 @@ internal sealed class ModellerControl : UserControl
                 var approved = MessageBox.Show(
                     $"Allow CAD tools for this chat without further prompts?\n\nFirst tool: {tool}\n\nArguments:\n{input}\n\n"
                     + "Later tools may create, modify, delete or save drawings and other data. "
+                    + "Tool screenshots may include the CAD window and will be sent to the selected AI provider. "
                     + "Only approve if you trust the request and its references. Start a new chat to revoke approval.\n\n"
                     + $"This palette's active drawing: {active}\n"
                     + "The COM server may target a different active AutoCAD instance or drawing.",

@@ -65,6 +65,10 @@ or later and the AutoCAD managed assemblies:
 .\scripts\install-palette.ps1 -AutoCADDir "C:\Program Files\Autodesk\AutoCAD 2026"
 ```
 
+The installer configures CAD-MCP at `C:\prMCP\CAD-MCP` by default on this
+machine; use `-CadMcpDir "C:\path\to\CAD-MCP"` for a different checkout.
+That checkout needs its own `.venv` and dependencies installed separately.
+
 In AutoCAD, use **APPLOAD** to load the `PrimtechPalette.lsp` path printed by
 the installer. Follow AutoCAD's trusted-path and security prompts. Run
 `PRIMTECH_PALETTE` to reopen the palette. The loader does not start the
@@ -85,7 +89,71 @@ message; **Remove selected** removes checked files. Files not checked stay in
 the list, and submitted files are removed after the server accepts the turn.
 Use **Show/Hide** in Settings to reveal or conceal the session-only API key.
 
-Start the local services from the project root before sending a message:
+### Choosing the MCP server
+
+In **Settings > MCP server**, choose the default **Primtech MCP** or
+**CAD-MCP (daobataotie)**. The choice is independent of the AI provider.
+Start a new chat after changing it: approvals and tool calls remain bound to
+the server selected when the chat started.
+
+CAD-MCP is a separate third-party project and must be installed independently.
+Follow its [installation instructions](https://github.com/daobataotie/CAD-MCP).
+The palette starts the wrapper automatically. To start it manually instead:
+
+```powershell
+C:\prMCP\CAD-MCP\.venv\Scripts\python.exe C:\prMCP_ACAD\scripts\run_cad_mcp.py --cad-mcp-dir C:\prMCP\CAD-MCP --transport streamable-http --host 127.0.0.1 --port 8932
+```
+
+Stop an old CAD-MCP server before starting the wrapper on the same port.
+The wrapper registers `connect_existing_cad_drawing`, `get_primtech_layer_standards` and
+`apply_primtech_layers` without modifying the CAD-MCP checkout. The latter
+accepts explicitly categorized model-space entity handles, previews by default,
+and requires the preview's document path for execution. It uses the same
+central standards and ByLayer styling as Primtech. If the execution omits or
+mismatches that path, the tool reports that no layers were changed and requests
+a fresh preview; failures during a write still require inspection and must not
+be automatically retried. Layer preflight waits up to about ten seconds for
+AutoCAD to become idle and retries only rejected read-only checks. If AutoCAD
+stays busy, finish any active command or close modal dialogs before trying again.
+Busy errors during writes still have an uncertain outcome. The selected CAD-MCP
+drawing must also be active.
+A layer correction can affect other entities already on
+that layer; review the preview. Commands such as `send_command` can still
+bypass the standards: verify the tool result rather than assuming compliance.
+Existing entities are not automatically changed. After a server restart,
+`connect_existing_cad_drawing` attaches to a running CAD instance without
+starting CAD or creating a drawing; confirm its reported document before editing.
+
+The palette connects to `http://127.0.0.1:8932/mcp`. CAD-MCP has its own tool
+set and may not support Primtech's 3D-solid creation, previews, or verification.
+MCP tool-returned images, including CAD-MCP screenshots, are sent to the
+selected model under the chat's CAD-tool approval. Screenshots can contain
+the CAD window and its contents. Visual checking requires a vision-capable
+model and does not prove exact dimensions or solid entity types.
+The model receives a screenshot only when it actually calls the screenshot tool;
+screenshots from a different chat are not automatically available.
+It can change the active CAD drawing; use a blank drawing, check which CAD
+instance it connects to, and approve tools only after reviewing the warning.
+Use a CAD-MCP version that supports Streamable HTTP and configure its CAD
+ProgID as described by that project.
+
+Opening the palette automatically starts or verifies Primtech MCP on 8931,
+CAD-MCP on 8932 and the palette backend on 8000. Startup status and errors
+appear in the chat; **Settings > Retry local services** retries the check.
+Settings also shows the selected MCP server's status and provides Start, Stop
+and Refresh buttons; Refresh checks the current state. Stop is available only for processes started and tracked
+by the palette; an existing external or previously untracked server must be
+stopped separately. Stop only when no clients are modelling: stopping a server
+can interrupt their work. Reopening the palette starts both servers again.
+After a server restart, tool discovery reconnects; drawing writes are never
+automatically replayed.
+Existing services are reused only if they expose the expected API/tools;
+an incompatible listener is reported and never stopped or replaced. The
+palette does not download dependencies or start AutoCAD. Services it starts
+remain running after AutoCAD closes so other clients are not interrupted.
+Startup logs are in `%LOCALAPPDATA%\Primtech\SymbolModeller\logs`.
+
+Alternatively, start the original Primtech-only launcher from the project root:
 
 ```powershell
 .\scripts\start-palette-services.ps1
@@ -106,9 +174,8 @@ Alternatively, start these two services separately:
 ```
 
 **Connection refused at 127.0.0.1:8000** means the web backend is not
-listening; NETLOAD loads only the palette, not the Python services. Start the
-launcher above. No model request or drawing write occurs when the initial
-connection is refused. You do not need to reload the plugin for this.
+listening. Check the palette startup message and logs, then retry local
+services. No model request or drawing write occurs during readiness checks.
 
 Use the settings button to choose Claude, OpenAI, Kimi, GitHub Copilot or an OpenAI-compatible
 endpoint and enter a model and API key. Model suggestions are editable;
@@ -147,7 +214,8 @@ explicit chat-level approval.
 
 The first proposed CAD tool displays an approval dialog for the entire chat.
 Approving it allows subsequent tools to run without individual prompts, including
-tools that modify, delete or save data. Review the first call and approve only
+tools that modify, delete or save data, and screenshots sent to the configured
+AI provider. Review the first call and approve only
 trusted requests and references. The COM server can target a different active
 AutoCAD instance or drawing. A new chat revokes approval; approval cannot be
 revoked while a request is executing. A separate confirmation is required before
