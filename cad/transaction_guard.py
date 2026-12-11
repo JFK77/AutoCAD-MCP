@@ -4,8 +4,9 @@ Every writing primtech operation defaults to ``dry_run=True``: instead of
 touching AutoCAD it returns a structured, JSON-serializable *plan* (planned
 components, target layers, colors, parameters, validation warnings). Only an
 explicit ``dry_run=False`` executes, and then always inside an AutoCAD undo
-group (``StartUndoMark`` / ``EndUndoMark``) so the whole operation can be
-reverted with a single UNDO step — including after a mid-operation failure.
+group (``StartUndoMark`` / ``EndUndoMark``). When both marks are acknowledged,
+the operation can be reverted with a single UNDO step, including after a
+mid-operation failure. Failed mark closure leaves undo grouping unconfirmed.
 
 Usage in a tool (see ``tools/primtech_3d.py`` for the real integration)::
 
@@ -112,14 +113,40 @@ def plan_component(
 def undo_group(doc, label: str = "primtech-mcp"):
     """Bracket writing COM calls with AutoCAD undo marks.
 
-    The end mark is always set - also when the body raises - so that partial
-    changes stay inside one undo group and a single UNDO reverts them.
+    Resolve both methods before writing; invoke each exactly once. A failed
+    close must not hide a body error or promise that rollback is grouped.
     """
-    doc.StartUndoMark()
+    from autocad_mcp.cad.capture import method
+
+    try:
+        start = method(doc, "StartUndoMark")
+        end = method(doc, "EndUndoMark")
+        start()
+    except Exception as exc:
+        raise GuardedExecutionError(
+            f"Could not start undo group: {exc}. Model creation was not invoked."
+        ) from exc
     try:
         yield
-    finally:
-        doc.EndUndoMark()
+    except BaseException as body_error:
+        try:
+            end()
+        except Exception as close_error:
+            raise GuardedExecutionError(
+                f"Model execution failed: {body_error}. Closing undo group also failed: "
+                f"{close_error}. Partial drawing changes may remain; undo grouping is "
+                "unconfirmed. Inspect the drawing before undoing or retrying."
+            ) from body_error
+        raise
+    else:
+        try:
+            end()
+        except Exception as exc:
+            raise GuardedExecutionError(
+                f"Model execution returned, but closing undo group failed: {exc}. "
+                "Geometry may already exist; do not repeat creation. Undo grouping is "
+                "unconfirmed. Inspect the drawing before undoing or retrying."
+            ) from exc
 
 
 def guarded_write(

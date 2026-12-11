@@ -232,6 +232,18 @@ If a request fails after dispatch, its outcome may be unknown: inspect the
 drawing before retrying. The web service is unauthenticated and is intended
 only for a trusted, single-user local machine.
 
+If AutoCAD rejects `query_entities` with a COM busy error, the COM backend
+retries this read-only query up to 20 times with 0.5-second pauses, rechecking
+the bound document on every attempt. Other COM errors and drawing writes are
+not retried by this mechanism. If AutoCAD remains busy, close any modal dialog
+or finish the active command, inspect the drawing, and start a new palette chat.
+
+An `EndUndoMark` error can occur after geometry has already been created. Do
+not repeat creation blindly. The undo guard resolves methods using authoritative
+COM method IDs and reports separately whether model execution or undo closure
+failed. If closure fails, a single-step rollback cannot be guaranteed; inspect
+the drawing and undo history first.
+
 ## Tests (without AutoCAD)
 
 ```powershell

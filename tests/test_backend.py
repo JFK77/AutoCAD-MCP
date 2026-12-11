@@ -22,6 +22,78 @@ def config(**kwargs):
     return Config(cad_type="AutoCAD", prog_id="test.only", **kwargs)
 
 
+@pytest.mark.parametrize("hresult", [-2147418111, -2147417846])
+def test_entity_query_retries_busy_preflight_and_read(monkeypatch, hresult):
+    import pythoncom
+    from autocad_mcp.cad.backends import com_backend
+
+    monkeypatch.setattr(com_backend.time, "sleep", lambda _: None)
+    monkeypatch.setattr(pythoncom, "PumpWaitingMessages", lambda: None)
+    counts = {"preflight": 0, "query": 0}
+
+    def ensure():
+        counts["preflight"] += 1
+        if counts["preflight"] == 1:
+            raise pythoncom.com_error(hresult, "busy", None, None)
+
+    def query_entities(**kwargs):
+        counts["query"] += 1
+        if counts["query"] == 1:
+            raise pythoncom.com_error(hresult, "busy", None, None)
+        return [{"object_id": 1}]
+
+    session = COMSession.__new__(COMSession)
+    session.connection = SimpleNamespace(ensure_document=ensure)
+    session.query = SimpleNamespace(query_entities=query_entities)
+    assert session.execute("query_entities", {}) == [{"object_id": 1}]
+    assert counts == {"preflight": 3, "query": 2}
+
+
+@pytest.mark.parametrize("operation,hresult,attempts", [
+    ("query_entities", -2147418111, 21),
+    ("query_entities", -2147024891, 1),
+    ("delete_entity", -2147418111, 1),
+])
+def test_busy_query_is_bounded_and_writes_are_not_replayed(monkeypatch, operation, hresult, attempts):
+    import pythoncom
+    from autocad_mcp.cad.backends import com_backend
+
+    monkeypatch.setattr(com_backend.time, "sleep", lambda _: None)
+    monkeypatch.setattr(pythoncom, "PumpWaitingMessages", lambda: None)
+    calls = []
+
+    def fail(**kwargs):
+        calls.append(operation)
+        raise pythoncom.com_error(hresult, "busy", None, None)
+
+    session = COMSession.__new__(COMSession)
+    session.connection = SimpleNamespace(ensure_document=lambda: None)
+    session.query = SimpleNamespace(query_entities=fail, delete_entity=fail)
+    expected = RuntimeError if attempts > 1 else pythoncom.com_error
+    with pytest.raises(expected) as error:
+        session.execute(operation, {})
+    assert len(calls) == attempts
+    if attempts > 1:
+        assert "Close any modal dialog" in str(error.value)
+
+
+def test_entity_summary_does_not_hide_busy_optional_reads():
+    import pythoncom
+    from autocad_mcp.cad.query import _entity_summary
+
+    class BusyEntity:
+        ObjectID = 1
+        ObjectName = "AcDbLine"
+        Layer = "0"
+
+        @property
+        def StartPoint(self):
+            raise pythoncom.com_error(-2147418111, "busy", None, None)
+
+    with pytest.raises(pythoncom.com_error):
+        _entity_summary(BusyEntity())
+
+
 class RecordingSession:
     def __init__(self, config, events):
         self.events = events

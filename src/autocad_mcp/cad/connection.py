@@ -21,6 +21,11 @@ class CADDocumentChangedError(CADConnectionError):
     """The active document no longer matches the bound COM document."""
 
 
+def is_com_busy(exc: Exception) -> bool:
+    return (isinstance(exc, pythoncom.com_error)
+            and exc.hresult & 0xFFFFFFFF in {0x80010001, 0x8001010A})
+
+
 class CADNewDocumentError(CADConnectionError):
     """Evidence from the native creation boundary, not an error-text guess."""
 

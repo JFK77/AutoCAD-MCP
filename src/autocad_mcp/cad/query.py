@@ -7,7 +7,7 @@ import math
 import pythoncom
 import win32com.client
 
-from autocad_mcp.cad.connection import CADConnection, CADDocumentChangedError
+from autocad_mcp.cad.connection import CADConnection, CADDocumentChangedError, is_com_busy
 from autocad_mcp.cad.execution import invoke_mutator
 from autocad_mcp.cad.geometry import Point, to_variant_point
 
@@ -38,21 +38,29 @@ def _entity_summary(entity) -> dict:
     try:
         summary["start_point"] = list(entity.StartPoint)
         summary["end_point"] = list(entity.EndPoint)
-    except Exception:
+    except Exception as exc:
+        if is_com_busy(exc):
+            raise
         pass
     try:
         summary["center"] = list(entity.Center)
         summary["radius"] = entity.Radius
-    except Exception:
+    except Exception as exc:
+        if is_com_busy(exc):
+            raise
         pass
     try:
         summary["text_string"] = entity.TextString
-    except Exception:
+    except Exception as exc:
+        if is_com_busy(exc):
+            raise
         pass
     try:
         min_point, max_point = entity.GetBoundingBox()
         summary["bounding_box"] = {"min": list(min_point), "max": list(max_point)}
-    except Exception:
+    except Exception as exc:
+        if is_com_busy(exc):
+            raise
         pass
     try:
         if entity.ObjectName == "AcDbBlockReference":
@@ -61,7 +69,9 @@ def _entity_summary(entity) -> dict:
             summary["rotation"] = math.degrees(entity.Rotation)
             if entity.HasAttributes:
                 summary["attributes"] = {a.TagString: a.TextString for a in entity.GetAttributes()}
-    except Exception:
+    except Exception as exc:
+        if is_com_busy(exc):
+            raise
         pass
     return summary
 

@@ -132,6 +132,70 @@ def test_undo_group_context_manager_is_balanced_on_error():
     assert doc.calls == ["start", "end"]
 
 
+def test_undo_methods_bypass_stale_dynamic_dispatch():
+    import pythoncom
+
+    calls = []
+
+    class Ole:
+        def GetIDsOfNames(self, name):
+            return {"StartUndoMark": 1, "EndUndoMark": 2}[name]
+
+        def Invoke(self, dispid, lcid, flags, result, *args):
+            assert flags == pythoncom.DISPATCH_METHOD
+            calls.append(dispid)
+
+    class StaleDoc:
+        _oleobj_ = Ole()
+
+        def __getattr__(self, name):
+            raise AttributeError(f"<unknown>.{name}")
+
+    result = guarded_write(StaleDoc(), [], lambda: calls.append("draw"), dry_run=False)
+    assert result["executed"] is True
+    assert calls == [1, "draw", 2]
+
+
+def test_end_resolution_failure_does_not_start_or_draw():
+    class MissingEnd(FakeDoc):
+        @property
+        def EndUndoMark(self):
+            raise AttributeError("<unknown>.EndUndoMark")
+
+    doc = MissingEnd()
+    with pytest.raises(GuardedExecutionError, match="Model creation was not invoked"):
+        guarded_write(doc, [], lambda: doc.calls.append("draw"), dry_run=False)
+    assert doc.calls == []
+
+
+@pytest.mark.parametrize("body_fails", [False, True])
+def test_failed_undo_close_does_not_mask_body_or_promise_rollback(body_fails):
+    class BrokenClose(FakeDoc):
+        def EndUndoMark(self):
+            self.calls.append("end")
+            raise RuntimeError("close rejected")
+
+    doc = BrokenClose()
+
+    def execute():
+        doc.calls.append("draw")
+        if body_fails:
+            raise ValueError("drawing failed")
+        return "created"
+
+    with pytest.raises(GuardedExecutionError) as error:
+        guarded_write(doc, [], execute, dry_run=False)
+    message = str(error.value)
+    assert "close rejected" in message and "unconfirmed" in message
+    assert "single UNDO" not in message
+    if body_fails:
+        assert "drawing failed" in message
+        assert isinstance(error.value.__cause__, ValueError)
+    else:
+        assert "do not repeat creation" in message
+    assert doc.calls == ["start", "draw", "end"]
+
+
 # ---------------------------------------------------------------------------
 # Integration: real AutoCAD scratch drawing (requires --cad-integration)
 # ---------------------------------------------------------------------------

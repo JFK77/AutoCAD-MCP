@@ -1,9 +1,10 @@
 """One lazy, serial STA worker owns every native object of this backend.
 
-Accepted operations drain on close. No operation is automatically retried;
+Accepted operations drain on close. Only busy entity queries are retried;
 closing drops references without saving drawings or quitting AutoCAD.
 """
 import logging
+import time
 from concurrent.futures import Future
 from inspect import Parameter
 from queue import Empty, Full, Queue
@@ -59,6 +60,29 @@ class COMSession:
         self.files = COMArtifacts(self.connection)
 
     def execute(self, operation: str, payload: dict):
+        if operation != "query_entities":
+            return self._execute_once(operation, payload)
+        import pythoncom
+        from autocad_mcp.cad.connection import is_com_busy
+        for attempt in range(21):
+            try:
+                return self._execute_once(operation, payload)
+            except pythoncom.com_error as exc:
+                if not is_com_busy(exc):
+                    raise
+                if attempt == 20:
+                    raise RuntimeError(
+                        "AutoCAD is still busy and rejected the read-only entity query. "
+                        "Close any modal dialog or finish the active command, then query again. "
+                        "No drawing write was retried."
+                    ) from exc
+                logging.getLogger(__name__).warning(
+                    "AutoCAD busy; retrying read-only query_entities (%s/20)", attempt + 1
+                )
+                pythoncom.PumpWaitingMessages()
+                time.sleep(0.5)
+
+    def _execute_once(self, operation: str, payload: dict):
         if operation == "new_document":
             self.connection.new_document()
             from autocad_mcp.cad.capture import prop
