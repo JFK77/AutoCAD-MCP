@@ -7,6 +7,9 @@
     <Nullable>enable</Nullable>
     <AutoCADDir Condition="'$(AutoCADDir)' == ''">$(AUTOCAD_SDK_DIR)</AutoCADDir>
     <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Version>0.1.0</Version>
+    <InformationalVersion>$(Version)+build.$([System.DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

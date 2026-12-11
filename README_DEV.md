@@ -54,6 +54,184 @@ Optionally pass `--launch` to start AutoCAD automatically if no instance is runn
   .\.venv\Scripts\python.exe -m autocad_mcp.server
   ```
 
+## AutoCAD palette
+
+The **Primtech Symbol Modeller AI** palette is an AutoCAD 2026 .NET plugin.
+Install the project's web dependencies and build the plugin with a .NET 8 SDK
+or later and the AutoCAD managed assemblies:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[web]"
+.\scripts\install-palette.ps1 -AutoCADDir "C:\Program Files\Autodesk\AutoCAD 2026"
+```
+
+In AutoCAD, use **APPLOAD** to load the `PrimtechPalette.lsp` path printed by
+the installer. Follow AutoCAD's trusted-path and security prompts. Run
+`PRIMTECH_PALETTE` to reopen the palette. The loader does not start the
+experimental HTTP bridge. If an older AutoCADBridge DLL is already loaded,
+save your work and use a fresh AutoCAD session before loading this version;
+AutoCAD cannot replace an already-loaded assembly in place.
+
+The palette title and an always-visible **Loaded palette: v...** banner show
+the version embedded in the loaded assembly, including its UTC build timestamp.
+The installer prints **Installed palette: v...** and the DLL path. These
+identifiers must match; reinstalling does not replace code already loaded by
+AutoCAD. Hover over the banner to see the loaded DLL path. Every build gets a
+new timestamp, so an older DLL can be distinguished even before committing.
+
+The right-hand **Chat** and **Settings** tabs switch between the conversation
+and provider settings. Check the reference files to include with the next
+message; **Remove selected** removes checked files. Files not checked stay in
+the list, and submitted files are removed after the server accepts the turn.
+Use **Show/Hide** in Settings to reveal or conceal the session-only API key.
+
+Start the local services from the project root before sending a message:
+
+```powershell
+.\scripts\start-palette-services.ps1
+```
+
+Wait for **Palette services ready**, then leave the launcher running. It starts
+both services, verifies the palette API and MCP tool discovery without touching
+a drawing or calling an AI model, and prints the log directory. Ctrl+C stops
+only the processes it created. If a port is already occupied it refuses to
+start another copy rather than stopping someone else's process. Use
+`-PythonPath` to select a Python environment other than the project's `.venv`.
+
+Alternatively, start these two services separately:
+
+```powershell
+.\.venv\Scripts\python.exe primtech_server.py --http
+.\.venv\Scripts\python.exe -m uvicorn web.backend.app:app --host 127.0.0.1 --port 8000
+```
+
+**Connection refused at 127.0.0.1:8000** means the web backend is not
+listening; NETLOAD loads only the palette, not the Python services. Start the
+launcher above. No model request or drawing write occurs when the initial
+connection is refused. You do not need to reload the plugin for this.
+
+Use the settings button to choose Claude, OpenAI, Kimi, GitHub Copilot or an OpenAI-compatible
+endpoint and enter a model and API key. Model suggestions are editable;
+availability depends on your provider. Compatible endpoints can include
+locally hosted models. Microsoft Copilot and Gemini are not integrated in
+this version. API keys are held in memory for the session, not saved by the
+palette. Start a new chat when changing provider, model or endpoint.
+
+Settings show explicit labels and help for **AI provider**, **Model name**,
+**API base URL**, and **API key**. The base URL is enabled only for compatible
+endpoints; for Ollama it is typically `http://localhost:11434/v1`. Enter the
+exact installed local model name, and leave the key empty if that server does
+not require authentication. Cloud providers require their own API credentials.
+The settings area scrolls when the palette is too short to show all fields.
+Switching providers clears the API-key field so a key is not accidentally sent
+to another provider.
+
+### Kimi
+
+Select **Kimi (Moonshot AI)** and paste your Kimi API Platform key into
+**API key**. The default model is `kimi-k3.1-pro`; the model name is editable
+and account availability and billing depend on Kimi. The palette uses the
+official `https://api.moonshot.ai/v1` endpoint automatically. Kimi is a cloud
+service: submitted messages and references are sent to it. See the
+[Kimi API quickstart](https://platform.kimi.ai/docs/get-your-api-key).
+
+During a request the transcript shows the current phase and elapsed time.
+GitHub Copilot and OpenAI-compatible models show streamed response text when
+available. Copilot reasoning activity is indicated without displaying private
+reasoning; not every model streams text. During a tool call, the palette shows
+the tool and how long it has been running; this does not imply it has completed.
+When an OpenAI-compatible provider supplies output usage, the palette can show
+average tokens per second including waiting time. A running timer does not
+guarantee that the provider or AutoCAD is responding. CAD tools require
+explicit chat-level approval.
+
+The first proposed CAD tool displays an approval dialog for the entire chat.
+Approving it allows subsequent tools to run without individual prompts, including
+tools that modify, delete or save data. Review the first call and approve only
+trusted requests and references. The COM server can target a different active
+AutoCAD instance or drawing. A new chat revokes approval; approval cannot be
+revoked while a request is executing. A separate confirmation is required before
+reference documents are sent to the configured provider. Tool errors stop the
+chat; inspect the drawing before retrying an uncertain write.
+
+### GitHub Copilot
+
+GitHub Copilot is separate from Microsoft 365 Copilot. It requires a GitHub
+Copilot plan with CLI access (and the applicable organizational policy);
+model use may consume plan quota or incur charges.
+
+1. Install the optional SDK and its matching runtime:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -e ".[web,copilot]"
+   .\.venv\Scripts\python.exe -m copilot download-runtime
+   ```
+
+2. Install [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli)
+   and sign in with `copilot login` (browser flow). If `copilot` is not on
+   PATH, use the installed executable directly:
+   `& "$env:LOCALAPPDATA\GitHubCopilotCLI\copilot.exe" login`. VS Code
+   sign-in does not authenticate the SDK. A chat without this sign-in fails
+   with "not signed in" before any model request.
+3. In the palette, choose **GitHub Copilot**. The palette shows the sign-in
+   status and, once signed in, fills the Model list from your account
+   (use **Check Copilot sign-in / refresh models** after logging in). Leave
+   the API key and base URL unused. `auto` is the default; a model's display
+   name or ID is accepted, and an unavailable model is rejected with the
+   list of valid IDs. Use a vision-capable model for PDFs and images.
+
+The SDK uses the credentials saved by `copilot login` (Windows credential
+store). Each session exposes only the palette's registered MCP tools, which
+follow the chat-level palette approval described above. The SDK's isolated "empty" mode is not used
+because it disables credential-store lookup. The SDK can save prompts, references and results under
+`%USERPROFILE%\.copilot` while a session is active. New chat and a graceful
+backend shutdown request deletion of the SDK session, but crashes or forced
+termination (including the launcher's process cleanup) can leave local session
+files. Review your GitHub Copilot data and organization policies before sending
+documents.
+
+**Microsoft Copilot (not connected)** remains disabled. Do not enter a Microsoft
+password or Copilot subscription details in the API-key field. Microsoft
+Copilot, Microsoft 365 Copilot and GitHub Copilot are distinct products:
+[Microsoft 365 Copilot Chat API](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/ai-services/chat/overview)
+requires a Microsoft 365 Copilot add-on license and has text/action limitations;
+the [GitHub Copilot SDK](https://github.com/microsoft/copilot-sdk) is a separate
+integration path.
+
+Select up to five PDFs, DWGs, PNG/JPEG images or UTF-8 text/CSV/Markdown/JSON
+files per message. Files are limited to 8 MiB each; PDFs to ten pages and
+rendered images to 20 MiB in total. PDF text and page images are sent to the
+configured model. You can describe your request in the message box, or send
+selected files without a message to ask the model to review them and request
+any missing details. DWGs are read into a separate AutoCAD database without
+opening or switching editor documents; up to 500 model-space entities are
+summarized. This is not a full visual render or a complete representation of
+a larger drawing or nested blocks. Each file submission
+requires confirmation because extracted content leaves the machine when a
+cloud model is selected. Respect the provider's confidentiality and license
+requirements. PyMuPDF is distributed under AGPL or a commercial license;
+review its license before distributing this application. For Claude and OpenAI,
+conversation history including reference content is held in backend memory.
+For GitHub Copilot, see the local SDK session-storage note above.
+
+The model asks follow-up questions in chat when a modelling decision is needed,
+including which product variants to create. The first proposed MCP tool call is
+shown with its arguments for chat-level approval. Tools that require MCP-native elicitation (including
+vendor search and the dedicated variant-selection tool) are not available in
+this palette; variant selection is handled in chat instead. The palette uses
+the current MCP schema to reject malformed variant-block proposals before
+dispatch and returns the validation details to the model for correction.
+The corrected proposal follows the same chat-level approval. This does not automatically
+retry failed writes or replace review of model dimensions and dry-run results.
+Restart both local services after changing the MCP tool schema. The palette uses
+the existing COM backend: **the
+COM-connected active drawing can differ from the drawing shown in the
+palette**, especially with multiple AutoCAD instances. Use a blank test
+drawing and verify the target; this version does not enforce instance binding.
+If a request fails after dispatch, its outcome may be unknown: inspect the
+drawing before retrying. The web service is unauthenticated and is intended
+only for a trusted, single-user local machine.
+
 ## Tests (without AutoCAD)
 
 ```powershell

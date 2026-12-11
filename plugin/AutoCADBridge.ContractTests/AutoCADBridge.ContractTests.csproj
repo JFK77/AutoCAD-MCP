@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../AutoCADBridge/Contracts.cs" Link="Contracts.cs" />
+    <Compile Include="../AutoCADBridge/PaletteInput.cs" Link="PaletteInput.cs" />
   </ItemGroup>
 </Project>

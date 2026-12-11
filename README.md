@@ -14,7 +14,7 @@
 **Connect MCP-compatible AI clients to AutoCAD.** Create geometry, inspect and edit entities, manage layers and blocks, and work with drawings through structured tools. Use Claude Desktop, Cursor, or the included Web UI with your own model provider.
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> · <a href="#web-ui">Web UI</a> ·
+  <a href="#quick-start">Quick start</a> · <a href="#autocad-palette">AutoCAD palette</a> · <a href="#web-ui">Web UI</a> ·
   <a href="#backends">Backends</a> · <a href="#development">Development</a> ·
   <a href="#documentation">Documentation</a>
 </p>
@@ -109,6 +109,14 @@ mcp dev src/autocad_mcp/server.py
 ### 4. Try a small task
 
 > Create a new blank drawing. Add a layer named DEMO, draw a line from (0, 0, 0) to (10, 0, 0), and add a circle centered at (20, 0, 0) with radius 5. Query the drawing and check the result.
+
+## AutoCAD palette
+
+The **Primtech Symbol Modeller AI** palette offers reference-file selection,
+model settings and approval-gated chat inside AutoCAD. Build and load its
+APPLOAD loader and start the two local services as described in the
+[palette setup](README_DEV.md#autocad-palette). Use a blank drawing: the COM
+backend is not bound to the palette's AutoCAD instance or document.
 
 ## Web UI
 

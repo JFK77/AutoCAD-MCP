@@ -132,6 +132,30 @@ def test_register_exposes_primtech_tools():
     assert {"create_3d_components_from_spec", "get_pdf_to_spec_guide"} <= names
 
 
+def test_mcp_component_schema_and_dry_run():
+    from mcp.server.fastmcp import FastMCP
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    server = FastMCP("test")
+    register(server)
+
+    async def run():
+        async with create_connected_server_and_client_session(server) as client:
+            tool = next(t for t in (await client.list_tools()).tools
+                        if t.name == "create_3d_components_from_spec")
+            invalid = await client.call_tool(
+                tool.name, {"components": [{"type": "box", "center": [0, 0, 0]}], "dry_run": False}
+            )
+            valid = await client.call_tool(tool.name, {"components": [BOX_MM]})
+            return tool.inputSchema, invalid, valid
+
+    schema, invalid, valid = asyncio.run(run())
+    assert schema["properties"]["components"]["items"]["discriminator"]["propertyName"] == "kind"
+    assert invalid.isError
+    assert not valid.isError
+    assert json.loads(valid.content[0].text)["executed"] is False
+
+
 def test_guide_mentions_dry_run_and_examples():
     assert "dry_run" in PDF_WORKFLOW_GUIDE
     assert "examples/specs" in PDF_WORKFLOW_GUIDE

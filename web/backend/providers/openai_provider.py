@@ -39,8 +39,9 @@ class OpenAIProvider(LLMProvider):
     """Handles both real OpenAI (base_url=None) and OpenAI-compatible
     endpoints (Qwen/DeepSeek/GLM/...) via an explicit base_url."""
 
-    def __init__(self, model: str = DEFAULT_MODEL):
+    def __init__(self, model: str = DEFAULT_MODEL, *, preserve_assistant_message: bool = False):
         self.model = model
+        self.preserve_assistant_message = preserve_assistant_message
 
     def _build_client(self, api_key: str, base_url: str | None):
         # Locally-deployed servers (openai_compatible pointed at localhost)
@@ -73,7 +74,7 @@ class OpenAIProvider(LLMProvider):
             for tc in (message.tool_calls or [])
         ]
 
-        messages.append(
+        messages.append(message.model_dump(exclude_none=True) if self.preserve_assistant_message else (
             {
                 "role": "assistant",
                 "content": message.content,
@@ -87,7 +88,7 @@ class OpenAIProvider(LLMProvider):
                 ]
                 or None,
             }
-        )
+        ))
 
         return ProviderResult(text=message.content, tool_calls=tool_calls)
 
@@ -97,8 +98,11 @@ class OpenAIProvider(LLMProvider):
         tools: list[dict],
         api_key: str,
         base_url: str | None = None,
+        *,
+        report_progress: bool = False,
     ):
         content_parts = []
+        reasoning_parts = []
         # index -> {"id", "name", "arguments"} -- tool call fragments arrive
         # split across chunks (arguments especially, one piece at a time) and
         # are matched up by their position in the response, not by id.
@@ -115,11 +119,19 @@ class OpenAIProvider(LLMProvider):
                     tools=tools,
                     messages=messages,
                     stream=True,
+                    **({"stream_options": {"include_usage": True}} if report_progress else {}),
                 )
                 async for chunk in stream:
+                    if report_progress and chunk.usage is not None:
+                        yield {"type": "usage", "completion_tokens": chunk.usage.completion_tokens}
                     if not chunk.choices:
                         continue  # some OpenAI-compatible servers send a trailing usage-only chunk
                     delta = chunk.choices[0].delta
+                    if report_progress:
+                        yield {"type": "progress"}
+                        reasoning = getattr(delta, "reasoning_content", None)
+                        if reasoning:
+                            reasoning_parts.append(reasoning)
                     if delta.content:
                         content_parts.append(delta.content)
                         yield {"type": "text_delta", "text": delta.content}
@@ -128,7 +140,7 @@ class OpenAIProvider(LLMProvider):
                         if tc_delta.id:
                             entry["id"] = tc_delta.id
                         if tc_delta.function and tc_delta.function.name:
-                            entry["name"] = tc_delta.function.name
+                            entry["name"] = (entry["name"] or "") + tc_delta.function.name
                         if tc_delta.function and tc_delta.function.arguments:
                             entry["arguments"] += tc_delta.function.arguments
             except Exception as exc:  # noqa: BLE001
@@ -145,8 +157,7 @@ class OpenAIProvider(LLMProvider):
             for entry in ordered
         ]
 
-        messages.append(
-            {
+        assistant_message = {
                 "role": "assistant",
                 "content": content,
                 "tool_calls": [
@@ -159,7 +170,9 @@ class OpenAIProvider(LLMProvider):
                 ]
                 or None,
             }
-        )
+        if reasoning_parts:
+            assistant_message["reasoning_content"] = "".join(reasoning_parts)
+        messages.append(assistant_message)
         yield {"type": "done", "tool_calls": tool_calls}
 
     def format_tool_result(self, tool_call: ToolCall, result_text: str) -> dict:

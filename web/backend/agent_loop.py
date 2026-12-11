@@ -1,6 +1,5 @@
 from web.backend import mcp_client
 from web.backend.providers.anthropic_provider import AnthropicProvider, to_anthropic_tools
-from web.backend.providers.doubao_provider import DoubaoProvider
 from web.backend.providers.openai_provider import OpenAIProvider, to_openai_tools
 
 MAX_TOOL_ITERATIONS = 8
@@ -15,7 +14,11 @@ def _build_provider(provider: str, model: str | None):
         return (AnthropicProvider(model) if model else AnthropicProvider()), to_anthropic_tools
     if provider in ("openai", "openai_compatible"):
         return (OpenAIProvider(model) if model else OpenAIProvider()), to_openai_tools
+    if provider == "kimi":
+        return OpenAIProvider(model or "kimi-k3.1-pro", preserve_assistant_message=True), to_openai_tools
     if provider == "doubao":
+        from web.backend.providers.doubao_provider import DoubaoProvider
+
         return DoubaoProvider(model), to_openai_tools
     raise ValueError(f"unknown provider: {provider}")
 

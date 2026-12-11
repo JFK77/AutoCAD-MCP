@@ -11,7 +11,10 @@ public sealed class Plugin : IExtensionApplication
 {
     private static BridgeServer? server;
     public void Initialize() { } // Explicit command only; NETLOAD never opens a listener.
-    public void Terminate() => Stop();
+    public void Terminate() { Stop(); PaletteUi.Close(); }
+
+    [CommandMethod("PRIMTECH_PALETTE", CommandFlags.Session)]
+    public static void ShowPalette() => PaletteUi.Show();
 
     [CommandMethod("MCPBRIDGE_START", CommandFlags.Session)]
     public static void Start()

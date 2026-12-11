@@ -14,7 +14,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
-web = ["anthropic", "openai", "fastapi", "uvicorn[standard]", "volcengine-python-sdk[ark]"]
+web = ["anthropic", "openai", "fastapi", "uvicorn[standard]", "volcengine-python-sdk[ark]", "PyMuPDF>=1.24,<2"]
+copilot = ["microsoft-copilot-sdk>=2.0.11,<2.1"]
 
 [build-system]
 requires = ["setuptools>=68"]

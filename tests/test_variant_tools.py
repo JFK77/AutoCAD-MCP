@@ -170,3 +170,23 @@ def test_create_variant_blocks_tool_previews_over_mcp():
     result = json.loads(response.content[0].text)
     assert result["executed"] is False
     assert result["variants"][0]["insertion_point"] == [4000, 0, 0]
+
+
+def test_variant_tool_publishes_and_enforces_component_schema():
+    server = FastMCP("test")
+    variant_tools.register(server)
+
+    async def run():
+        async with create_connected_server_and_client_session(server) as client:
+            tool = next(t for t in (await client.list_tools()).tools if t.name == "create_product_variant_blocks")
+            invalid = variant()
+            invalid["components"] = [{"type": "box", "center": [0, 0, 0], "size": [1, 2, 3]}]
+            response = await client.call_tool(
+                "create_product_variant_blocks", {"variants": [invalid], "dry_run": False}
+            )
+            return tool.inputSchema, response
+
+    schema, response = asyncio.run(run())
+    assert schema["$defs"]["VariantToolSpec"]["properties"]["components"]["items"]["discriminator"]["propertyName"] == "kind"
+    assert schema["$defs"]["BoxSpec"]["required"] == ["kind", "category", "position", "length", "width", "height"]
+    assert response.isError

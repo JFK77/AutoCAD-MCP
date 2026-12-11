@@ -1,7 +1,7 @@
 """Select product variants and create solid-only block instances."""
 
 import math
-from typing import Annotated
+from typing import Annotated, Union
 
 from mcp.server.fastmcp import Context
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +23,10 @@ class VariantSpec(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     insertion_point: tuple[float, float, float]
     components: list[dict] = Field(min_length=1)
+
+
+class VariantToolSpec(VariantSpec):
+    components: list[Annotated[Union[BoxSpec, CylinderSpec], Field(discriminator="kind")]] = Field(min_length=1)
 
 
 async def choose_product_variants(variants: list[str], ctx: Context) -> dict:
@@ -103,14 +107,16 @@ def register(mcp) -> None:
 
     @mcp.tool()
     def create_product_variant_blocks(
-        variants: Annotated[list[VariantSpec], Field(min_length=1)],
+        variants: Annotated[list[VariantToolSpec], Field(min_length=1)],
         units: str = "mm",
         dry_run: bool = True,
     ) -> dict:
         """Preview or create selected product variants as blocks of 3D solids.
 
-        Provide an explicit insertion point and local box/cylinder components
-        for each variant. Dry-run is the default; real execution changes the
-        active drawing and uses the existing undo guard.
+        Provide an insertion point and local box/cylinder components for each
+        variant. Every component requires kind, category, position (center of
+        bottom face), height, and either length/width (box) or radius (cylinder).
+        Dry-run is the default; real execution changes the active drawing and
+        uses the existing undo guard.
         """
         return create_variant_blocks([variant.model_dump() for variant in variants], units, dry_run)

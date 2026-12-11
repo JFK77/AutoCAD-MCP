@@ -1,4 +1,5 @@
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -6,10 +7,23 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from web.backend import conversation_store
+from web.backend import conversation_store, palette_mcp
 from web.backend.agent_loop import run_turn, run_turn_stream
+from web.backend.palette import close_copilot_sessions, router as palette_router
 
-app = FastAPI(title="AutoCAD MCP Web UI")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        try:
+            await close_copilot_sessions()
+        finally:
+            await palette_mcp.close()
+
+
+app = FastAPI(title="AutoCAD MCP Web UI", lifespan=lifespan)
+app.include_router(palette_router)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 

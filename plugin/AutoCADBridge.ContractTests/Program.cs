@@ -6,6 +6,9 @@ void Check(bool condition) {
     if (!condition) throw new Exception("Contract assertion failed");
     assertions++;
 }
+Check(PaletteInput.Message("  ", false) is null);
+Check(PaletteInput.Message("", true) is { Length: > 0 });
+Check(PaletteInput.Message("  Make a model  ", true) == "Make a model");
 var journal = new Journal(2);
 var request = new Request("first", "doc", 1, "draw_line",
     JsonNode.Parse("""{"end":[1,0,0],"start":[0,0,0]}""")!.AsObject());

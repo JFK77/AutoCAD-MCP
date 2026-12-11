@@ -249,7 +249,7 @@ def register(mcp) -> None:
 
     @mcp.tool(name="create_3d_components_from_spec")
     def create_3d_components_from_spec_tool(
-        components: list[dict],
+        components: list[ComponentSpec],
         units: str = "mm",
         dry_run: bool = True,
     ) -> str:
@@ -261,7 +261,9 @@ def register(mcp) -> None:
         dry_run=true (default) only returns the validated plan; dry_run=false
         creates the geometry inside one undo group (single UNDO reverts all).
         """
-        result = create_3d_components_from_spec(components, units=units, dry_run=dry_run)
+        result = create_3d_components_from_spec(
+            [component.model_dump() for component in components], units=units, dry_run=dry_run
+        )
         return json.dumps(result, ensure_ascii=False)
 
     @mcp.tool(name="get_pdf_to_spec_guide")
