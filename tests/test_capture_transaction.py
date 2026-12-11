@@ -214,3 +214,47 @@ def test_mcp_capture_evidence_is_correlated_and_legacy_success_stays_a_string(tm
     rejected = asyncio.run(server.call_tool("export_current_view", {"file_path": str(path), "request_id": "reject"}))
     assert rejected.isError and rejected.structuredContent["request_id"] == "reject"
     assert not rejected.structuredContent["capture_mutations_started"]
+
+
+def test_primtech_visual_tool_returns_image_and_cleans_only_its_file(monkeypatch):
+    import base64
+    from pathlib import Path
+
+    from tools import visual_tools
+
+    paths = []
+    png = b"\x89PNG\r\n\x1a\nsynthetic image"
+
+    class Controller:
+        def export_current_view(self, file_path):
+            path = Path(file_path)
+            paths.append(path)
+            path.write_bytes(png)
+            return file_path
+
+    monkeypatch.setattr(visual_tools, "get_controller", lambda: Controller())
+    server = FastMCP("visual-fixture")
+    visual_tools.register(server)
+    result = asyncio.run(server.call_tool("capture_current_view_image", {}))
+    assert not result.isError
+    image = next(block for block in result.content if block.type == "image")
+    assert image.mimeType == "image/png" and base64.b64decode(image.data) == png
+    assert paths and not paths[0].exists()
+
+
+def test_primtech_visual_tool_preserves_capture_failure_evidence(monkeypatch):
+    from tools import visual_tools
+
+    evidence = {"stage": "restore", "restoration_verified": False, "error": "restore failed",
+                "capture_mutations_started": True, "mutation_uncertain": True}
+
+    class Controller:
+        def export_current_view(self, file_path):
+            raise CADCaptureError(evidence)
+
+    monkeypatch.setattr(visual_tools, "get_controller", lambda: Controller())
+    server = FastMCP("visual-failure")
+    visual_tools.register(server)
+    result = asyncio.run(server.call_tool("capture_current_view_image", {}))
+    assert result.isError and result.structuredContent == evidence
+    assert all(block.type != "image" for block in result.content)

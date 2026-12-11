@@ -81,6 +81,11 @@ class CopilotChat:
         self.pending: PendingCall | None = None
         self.queue: asyncio.Queue[PendingCall] = asyncio.Queue()
         self.on_progress: Callable[[str, str], None] | None = None
+        self.on_diagnostic: Callable[[str, str, int], None] | None = None
+
+    def _diagnostic(self, event: str, name: str, count: int = 0) -> None:
+        if self.on_diagnostic is not None:
+            self.on_diagnostic(event, name, count)
 
     def _on_event(self, event) -> None:
         from copilot.session_events import (
@@ -184,14 +189,25 @@ class CopilotChat:
             raise RuntimeError("No Copilot tool call is awaiting approval.")
         self.pending = None
         if approved:
-            if self.mcp_server == "primtech":
-                result = await palette_mcp.call_tool(call.name, call.arguments)
-            else:
-                result = await palette_mcp.call_tool(call.name, call.arguments, self.mcp_server)
+            self._diagnostic("tool_started", call.name)
+            try:
+                if self.mcp_server == "primtech":
+                    result = await palette_mcp.call_tool(call.name, call.arguments)
+                else:
+                    result = await palette_mcp.call_tool(call.name, call.arguments, self.mcp_server)
+            except Exception:
+                self._diagnostic("tool_failed", call.name)
+                raise
             if isinstance(result, palette_mcp.ImageToolResult):
+                self._diagnostic("tool_completed", call.name, len(result.images))
                 binary = [ToolBinaryResult(data=data, mime_type=media) for media, data in result.images]
                 call.result.set_result(ToolResult(text_result_for_llm=result.text, binary_results_for_llm=binary))
+                self._diagnostic("image_copilot_result", call.name, len(binary))
+            elif isinstance(result, palette_mcp.ToolFailure):
+                self._diagnostic("tool_failed", call.name)
+                call.result.set_result(ToolResult(text_result_for_llm=result.text, result_type="failure"))
             else:
+                self._diagnostic("tool_completed", call.name)
                 call.result.set_result(ToolResult(text_result_for_llm=result))
         else:
             call.result.set_result(ToolResult(

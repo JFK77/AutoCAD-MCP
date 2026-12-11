@@ -132,7 +132,21 @@ the CAD window and its contents. Visual checking requires a vision-capable
 model and does not prove exact dimensions or solid entity types.
 The model receives a screenshot only when it actually calls the screenshot tool;
 screenshots from a different chat are not automatically available.
-It can change the active CAD drawing; use a blank drawing, check which CAD
+For Primtech MCP, `capture_current_view_image` returns an image to the model;
+the existing `export_current_view` tool still returns a file path for compatibility.
+Capture temporarily changes plot settings and verifies restoration; a capture
+failure with uncertain restoration stops the chat for inspection.
+After the tool-iteration limit, the model gets one final response with the
+last tool results and no further tools; additional tool requests are not run.
+
+The chat displays tool and image-transfer diagnostics without tool arguments,
+image contents or API keys. For direct providers, a model response confirms
+the image was included in a successful request, not that it was interpreted.
+For Copilot, attachment to the tool result alone does not confirm model receipt.
+Explicit failures from a small allowlist of known read-only tools are returned
+to the model as failures, without automatic replay; unknown or potentially
+mutating tool failures still stop the chat and require drawing inspection.
+CAD-MCP can change the active CAD drawing; use a blank drawing, check which CAD
 instance it connects to, and approve tools only after reviewing the warning.
 Use a CAD-MCP version that supports Streamable HTTP and configure its CAD
 ProgID as described by that project.

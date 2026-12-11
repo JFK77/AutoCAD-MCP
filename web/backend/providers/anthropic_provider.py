@@ -28,7 +28,7 @@ class AnthropicProvider(LLMProvider):
             response = await client.messages.create(
                 model=self.model,
                 max_tokens=4096,
-                tools=tools,
+                **({"tools": tools} if tools else {}),
                 messages=messages,
             )
 
@@ -72,7 +72,7 @@ class AnthropicProvider(LLMProvider):
                 async with client.messages.stream(
                     model=self.model,
                     max_tokens=4096,
-                    tools=tools,
+                    **({"tools": tools} if tools else {}),
                     messages=messages,
                 ) as stream:
                     async for text in stream.text_stream:

@@ -64,7 +64,7 @@ class OpenAIProvider(LLMProvider):
         async with self._build_client(api_key, base_url) as client:
             response = await client.chat.completions.create(
                 model=self.model,
-                tools=tools,
+                **({"tools": tools} if tools else {}),
                 messages=messages,
             )
         message = response.choices[0].message
@@ -116,7 +116,7 @@ class OpenAIProvider(LLMProvider):
             try:
                 stream = await client.chat.completions.create(
                     model=self.model,
-                    tools=tools,
+                    **({"tools": tools} if tools else {}),
                     messages=messages,
                     stream=True,
                     **({"stream_options": {"include_usage": True}} if report_progress else {}),

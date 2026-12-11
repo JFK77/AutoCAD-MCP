@@ -2,7 +2,9 @@
 import asyncio
 import base64
 import binascii
+import logging
 import math
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -17,6 +19,7 @@ from web.backend.agent_loop import MAX_TOOL_ITERATIONS, _build_provider
 from web.backend.providers.base import ProviderResult
 
 router = APIRouter(prefix="/api/palette")
+_logger = logging.getLogger(__name__)
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_RENDERED_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 10
@@ -37,6 +40,7 @@ the available tools; ask only when a substantive modelling decision is needed.""
 
 VISUAL_GUIDANCE = """When a screenshot tool is available, use it after modelling to visually
 compare the result with the user's reference and report discrepancies or uncertainty.
+For Primtech, prefer capture_current_view_image over the path-only export_current_view.
 Only claim visual verification if you received and can interpret the image. Screenshots do
 not prove exact dimensions or that entities are 3D solids; verify those with CAD tools."""
 
@@ -100,6 +104,7 @@ class Session:
     copilot: palette_copilot.CopilotChat | None = None
     tool_schemas: dict[str, dict] = field(default_factory=dict)
     tool_images: list[tuple[str, str]] = field(default_factory=list)
+    diagnostics: list[dict] = field(default_factory=list)
     stream_progress: bool = False
     phase: str = "Preparing references"
     last_activity: float | None = None
@@ -121,19 +126,43 @@ async def _list_tools(session: Session):
     return await palette_mcp.list_tools(session.mcp_server)
 
 
-async def _call_tool(session: Session, name: str, arguments: dict) -> str | palette_mcp.ImageToolResult:
-    if session.mcp_server == "primtech":
-        return await palette_mcp.call_tool(name, arguments)
-    return await palette_mcp.call_tool(name, arguments, session.mcp_server)
+async def _call_tool(session: Session, name: str, arguments: dict) -> str | palette_mcp.ImageToolResult | palette_mcp.ToolFailure:
+    record_diagnostic(session, "tool_started", name)
+    try:
+        if session.mcp_server == "primtech":
+            result = await palette_mcp.call_tool(name, arguments)
+        else:
+            result = await palette_mcp.call_tool(name, arguments, session.mcp_server)
+    except Exception:
+        record_diagnostic(session, "tool_failed", name)
+        raise
+    count = len(result.images) if isinstance(result, palette_mcp.ImageToolResult) else 0
+    record_diagnostic(session, "tool_failed" if isinstance(result, palette_mcp.ToolFailure) else "tool_completed",
+                      name, count)
+    return result
 
 
-def append_tool_result(session: Session, llm, call, result: str | palette_mcp.ImageToolResult) -> None:
+def record_diagnostic(session: Session, event: str, tool: str = "", image_count: int = 0) -> None:
+    safe_tool = tool if re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", tool) else ""
+    item = {"event": event, "tool": safe_tool, "image_count": image_count}
+    session.diagnostics.append(item)
+    _logger.info("palette event=%s provider=%s server=%s tool=%s images=%d",
+                 event, session.provider, session.mcp_server, safe_tool, image_count)
+
+
+def append_tool_result(session: Session, llm, call, result: str | palette_mcp.ImageToolResult | palette_mcp.ToolFailure) -> None:
+    failed = False
+    if isinstance(result, palette_mcp.ToolFailure):
+        failed = True
+        result = result.text
     if isinstance(result, palette_mcp.ImageToolResult):
         if len(session.tool_images) + len(result.images) > palette_mcp.MAX_IMAGES:
             raise ValueError("Too many MCP images in one model response.")
         session.tool_images.extend(result.images)
         result = result.text + "\nThe tool's image will follow after the tool results."
     message = llm.format_tool_result(call, result)
+    if failed and session.provider == "anthropic":
+        message["content"][0]["is_error"] = True
     if (session.provider == "anthropic" and message.get("role") == "user"
             and isinstance(message.get("content"), list) and session.messages
             and session.messages[-1].get("role") == "user"
@@ -277,15 +306,15 @@ async def advance(session: Session, api_key: str) -> dict:
         notice, session.notice = session.notice, None
         return {"type": "approval", "approval_id": session.pending_id,
                 "name": call.name, "input": call.input, "text": notice}
+    image_count = len(session.tool_images)
     if session.tool_images:
         session.messages.append(build_message(
             session.provider, "Images returned by the preceding CAD tool calls:", session.tool_images
         ))
         session.tool_images = []
-    if session.iterations >= MAX_TOOL_ITERATIONS:
-        return {"type": "error", "message": "Maximum tool iterations reached."}
+    final_response_only = session.iterations >= MAX_TOOL_ITERATIONS
     llm, convert_tools = _build_provider(session.provider, session.model)
-    tools = await _list_tools(session)
+    tools = [] if final_response_only else await _list_tools(session)
     # These tools require MCP elicitation, which the existing web MCP client
     # cannot display. Variant selection happens in ordinary chat instead.
     tools = [t for t in tools if t.name not in {"select_product_variants", "search_vendor_sources"}]
@@ -299,11 +328,14 @@ async def advance(session: Session, api_key: str) -> dict:
     session.completion_tokens = None
     session.generation_started = time.monotonic()
     session.generation_finished = None
+    provider_tools = convert_tools([] if final_response_only else tools)
+    if image_count:
+        record_diagnostic(session, "image_model_request", image_count=image_count)
     if session.provider == "openai_compatible" and session.stream_progress:
         content = []
         result = None
         async for event in llm.chat_stream(
-            session.messages, convert_tools(tools), api_key, session.base_url, report_progress=True
+            session.messages, provider_tools, api_key, session.base_url, report_progress=True
         ):
             if event["type"] == "progress":
                 now = time.monotonic()
@@ -324,9 +356,16 @@ async def advance(session: Session, api_key: str) -> dict:
         if result is None:
             raise RuntimeError("The model stream ended without a final result.")
     else:
-        result = await llm.chat(session.messages, convert_tools(tools), api_key, session.base_url)
+        result = await llm.chat(session.messages, provider_tools, api_key, session.base_url)
+    if image_count:
+        record_diagnostic(session, "image_model_response", image_count=image_count)
     if not result.tool_calls:
         return {"type": "reply", "text": result.text or ""}
+    if final_response_only:
+        for call in result.tool_calls:
+            append_tool_result(session, llm, call, palette_mcp.ToolFailure(
+                "The tool iteration limit was reached; this tool was not executed."))
+        return {"type": "error", "message": "Maximum tool iterations reached; further tools were not executed."}
     if any(call.name not in allowed for call in result.tool_calls):
         raise ValueError("The model requested an unavailable tool.")
     session.calls = result.tool_calls
@@ -379,6 +418,7 @@ async def turn(req: Turn, request: Request) -> dict:
         if session.pending_id:
             raise HTTPException(409, "A tool call is awaiting approval.")
         try:
+            session.diagnostics.clear()
             session.stream_progress = req.stream_progress
             set_phase(session, "Preparing references", "preparing")
             session.live_text = ""
@@ -389,6 +429,9 @@ async def turn(req: Turn, request: Request) -> dict:
                     session.copilot = palette_copilot.CopilotChat()
                     session.copilot.mcp_server = session.mcp_server
                     session.copilot.on_progress = lambda kind, text: copilot_progress(session, kind, text)
+                    session.copilot.on_diagnostic = lambda event, tool, count: record_diagnostic(
+                        session, event, tool, count
+                    )
                     tools = await _list_tools(session)
                     tools = [t for t in tools if t.name not in {"select_product_variants", "search_vendor_sources"}]
                     guidance = (GUIDANCE if session.mcp_server == "primtech" else CAD_MCP_GUIDANCE) + "\n" + VISUAL_GUIDANCE
@@ -487,6 +530,7 @@ async def status(session_id: str, request: Request) -> dict:
         if duration > 0:
             rate = round(session.completion_tokens / duration, 1)
     return {"phase": session.phase, "output_chunks": session.output_chunks,
+            "diagnostics": list(session.diagnostics),
             "activity_kind": session.activity_kind,
             "phase_seconds": round(now - session.phase_started, 1),
             "live_text": session.live_text,

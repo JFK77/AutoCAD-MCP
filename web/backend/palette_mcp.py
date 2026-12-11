@@ -19,12 +19,25 @@ _logger = logging.getLogger(__name__)
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGES = 5
 IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+READ_ONLY_TOOLS = {
+    "primtech": {"list_layers", "query_entities", "get_entity"},
+    "cad-mcp": {"connect_existing_cad_drawing", "get_primtech_layer_standards"},
+}
 
 
 @dataclass(frozen=True)
 class ImageToolResult:
     text: str
     images: list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class ToolFailure:
+    text: str
+
+
+class McpToolError(RuntimeError):
+    pass
 
 
 def _tool_result(content) -> str | ImageToolResult:
@@ -96,7 +109,7 @@ async def _run(queue: asyncio.Queue, url: str) -> None:
                                     detail = "\n".join(
                                         block.text for block in response.content if block.type == "text"
                                     )
-                                    future.set_exception(RuntimeError(f"MCP tool {name} failed: {detail}"))
+                                    future.set_exception(McpToolError(f"MCP tool {name} failed: {detail}"))
                                 continue
                             result = _tool_result(response.content)
                     except Exception as exc:
@@ -145,8 +158,14 @@ async def list_tools(server: str = "primtech"):
     return await _request("list", server=server)
 
 
-async def call_tool(name: str, arguments: dict, server: str = "primtech") -> str | ImageToolResult:
-    return await _request("call", name, arguments, server)
+async def call_tool(name: str, arguments: dict, server: str = "primtech") -> str | ImageToolResult | ToolFailure:
+    try:
+        return await _request("call", name, arguments, server)
+    except McpToolError as exc:
+        if name not in READ_ONLY_TOOLS.get(server, set()):
+            raise
+        return ToolFailure(f"{exc}\nThis read-only call attempted no drawing write. "
+                           "Report the failure; do not assume it succeeded.")
 
 
 async def close() -> None:

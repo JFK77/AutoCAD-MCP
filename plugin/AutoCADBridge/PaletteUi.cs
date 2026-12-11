@@ -108,6 +108,7 @@ internal sealed class ModellerControl : UserControl
     private readonly Button stopMcp = new() { Content = "Stop MCP" };
     private readonly Button refreshMcp = new() { Content = "Refresh MCP status" };
     private string sessionId = Guid.NewGuid().ToString("N");
+    private int diagnosticOffset;
     private bool started;
     private bool servicesStarting;
     private bool servicesStarted;
@@ -616,6 +617,7 @@ internal sealed class ModellerControl : UserControl
         fileButtons.IsEnabled = false;
         files.IsEnabled = false;
         settings.IsEnabled = false;
+        diagnosticOffset = 0;
         try {
             var attachments = new List<object>();
             foreach (var path in selectedFiles) {
@@ -754,11 +756,49 @@ internal sealed class ModellerControl : UserControl
                 }
             }
             var result = await request;
+            await AppendDiagnostics();
             if (lastRate is not null) Append("System", lastRate);
             return result;
         }
+
         finally {
             RemoveWaitingMessage();
+        }
+    }
+
+    private async Task AppendDiagnostics()
+    {
+        try {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using var response = await Http.GetAsync($"api/palette/status/{sessionId}", timeout.Token);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+            if (!json.RootElement.TryGetProperty("diagnostics", out var events) || events.ValueKind != JsonValueKind.Array) {
+                Append("System", "Diagnostics are unavailable in the running backend.");
+                return;
+            }
+            var lines = new List<string>();
+            var index = 0;
+            foreach (var item in events.EnumerateArray()) {
+                if (index++ < diagnosticOffset) continue;
+                var name = item.GetProperty("tool").GetString();
+                var count = item.GetProperty("image_count").GetInt32();
+                var text = item.GetProperty("event").GetString() switch {
+                    "tool_started" => $"Tool started: {name}",
+                    "tool_completed" => $"Tool returned: {name}" + (count > 0 ? $" ({count} image(s))" : ""),
+                    "tool_failed" => $"Tool failed: {name}",
+                    "image_model_request" => $"{count} image(s) prepared for the model request.",
+                    "image_model_response" => "The model responded to the image request; interpretation is not confirmed.",
+                    "image_copilot_result" => $"{count} image(s) attached to the Copilot tool result; model receipt is not confirmed.",
+                    _ => null
+                };
+                if (text is not null) lines.Add(text);
+            }
+            diagnosticOffset = index;
+            if (lines.Count > 0) Append("System", string.Join("\n", lines));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException) {
+            Append("System", "Could not retrieve tool diagnostics: " + ex.Message);
         }
     }
 
